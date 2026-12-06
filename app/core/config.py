@@ -15,7 +15,7 @@ def _csv(value: str) -> List[str]:
 
 class Settings:
     PROJECT_NAME: str = "Enterprise LLM Guardrail & Gateway"
-    VERSION: str = "1.4.0"
+    VERSION: str = "1.5.0"
     HOST: str = os.getenv("HOST", "0.0.0.0")
     PORT: int = int(os.getenv("PORT", "8000"))
     DEBUG: bool = os.getenv("DEBUG", "False").lower() in ("true", "1", "t")
@@ -31,9 +31,11 @@ class Settings:
     INJECTION_THRESHOLD: float = float(os.getenv("INJECTION_THRESHOLD", "0.70"))
     MAX_PROMPT_CHARS: int = int(os.getenv("MAX_PROMPT_CHARS", "20000"))
 
-    # Rate limiting (sliding window)
+    # Rate limiting (sliding window) & Dağıtık Redis Kasa
     RATE_LIMIT_REQUESTS: int = int(os.getenv("RATE_LIMIT_REQUESTS", "30"))
     RATE_LIMIT_WINDOW_SEC: int = int(os.getenv("RATE_LIMIT_WINDOW_SEC", "60"))
+    REDIS_URL: str = os.getenv("REDIS_URL", "").strip()
+    VAULT_TTL_SEC: int = int(os.getenv("VAULT_TTL_SEC", "120"))
 
     # Gateway kimlik doğrulaması: boş bırakılırsa kapalıdır (geliştirme modu).
     # Örn: GATEWAY_API_KEYS=team-a-key,team-b-key

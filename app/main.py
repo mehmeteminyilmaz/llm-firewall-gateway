@@ -59,6 +59,7 @@ async def health():
         "status": "healthy",
         "version": settings.VERSION,
         "llm_mode": llm_service.mode,
+        "vault_backend": getattr(vault_store, "backend", "memory"),
         "auth_enabled": bool(settings.GATEWAY_API_KEYS),
         "active_vault_sessions": vault_store.size(),
         "rate_limit_window_sec": vault_store.rate_limit_window_sec,

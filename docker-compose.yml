@@ -1,4 +1,12 @@
 services:
+  redis:
+    image: redis:7-alpine
+    container_name: llm-guardrail-redis
+    # Zero-Disk Persistence: RDB ve AOF kapatılarak geçici PII eşlemelerinin diske yazılması engellenir
+    command: redis-server --save "" --appendonly no
+    ports:
+      - "6379:6379"
+
   gateway:
     build: .
     container_name: llm-guardrail-gateway
@@ -9,8 +17,12 @@ services:
       - guardrail_data:/app/data
     environment:
       - SQLITE_DB_PATH=/app/data/llmops.db
+      - REDIS_URL=redis://redis:6379/0
+      - VAULT_TTL_SEC=120
       - HOST=0.0.0.0
       - PORT=8000
+    depends_on:
+      - redis
 
   dashboard:
     build: .
