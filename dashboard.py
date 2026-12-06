@@ -211,6 +211,7 @@ section[data-testid="stSidebar"] [ role="radiogroup" ] label:has(input:checked) 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("SQLITE_DB_PATH", str(BASE_DIR / "llmops.db")))
 BENCHMARK_PATH = BASE_DIR / "benchmarks" / "latest_results.json"
+EXTERNAL_BENCH_PATH = BASE_DIR / "benchmarks" / "external_results.json"
 MODEL_BENCH_PATH = BASE_DIR / "benchmarks" / "model_results.json"
 GATEWAY_BASE = os.getenv("GATEWAY_URL", "http://127.0.0.1:8000").rstrip("/")
 GATEWAY_URL = GATEWAY_BASE + "/v1/chat/secure"
@@ -509,7 +510,7 @@ st.markdown(
     <h1>{title_txt}</h1>
   </div>
   <div class="stamp">
-    <span class="live {dot}"></span><b>{state}</b> · sürüm {health.get('version', '1.3.0')}<br>
+    <span class="live {dot}"></span><b>{state}</b> · sürüm {health.get('version', '1.5.0')}<br>
     {now_txt}
   </div>
 </div>
@@ -520,7 +521,7 @@ st.markdown(
 if is_online:
     meta = (
         f'<span>LLM modu <b>{health.get("llm_mode", "-")}</b></span>'
-        f'<span>Aktif kasa oturumu <b>{health.get("active_vault_sessions", 0)}</b></span>'
+        f'<span>Kasa <b>{health.get("vault_backend", "memory")}</b> ({health.get("active_vault_sessions", 0)} aktif)</span>'
         f'<span>Hız sınırı <b>{health.get("rate_limit_max_requests", "-")}/{health.get("rate_limit_window_sec", "-")} sn</b></span>'
         f'<span>Kimlik doğrulama <b>{"açık" if health.get("auth_enabled") else "kapalı"}</b></span>'
         f'<span>Görünüm <b>{view_mode}</b></span>'
@@ -805,36 +806,37 @@ with tab_models:
                 fig.update_yaxes(range=[0, max(d_tps + g_tps) * 1.25])
                 show(fig, 290)
             with right:
-                section("GPU belleği (MiB) ve kullanım")
-                vram = [m["clean"]["gateway_gpu"]["gpu_mem_max_mib"] for m in mdata]
-                util = [m["clean"]["gateway_gpu"]["gpu_util_avg"] for m in mdata]
+                section("Yerel GPU belleği (MiB) ve kullanım")
+                vram = [float(m["clean"]["gateway_gpu"].get("gpu_mem_max_mib") or 0.0) for m in mdata]
+                util = [float(m["clean"]["gateway_gpu"].get("gpu_util_avg") or 0.0) for m in mdata]
                 fig = go.Figure()
                 fig.add_trace(go.Bar(name="Tepe VRAM (MiB)", x=names, y=vram, marker_color=NAVY, texttemplate="%{y:.0f}", textposition="outside"))
                 fig.add_trace(go.Scatter(name="Ort. GPU kullanımı (%)", x=names, y=util, mode="markers+text",
                                          text=[f"%{u:.0f}" for u in util], textposition="top center",
                                          marker=dict(color=RED, size=10, symbol="diamond"), yaxis="y2"))
-                fig.update_yaxes(range=[0, max(vram) * 1.25])
+                fig.update_yaxes(range=[0, max(max(vram), 100.0) * 1.25])
                 fig.update_layout(yaxis2=dict(overlaying="y", side="right", range=[0, 115], showgrid=False, zeroline=False))
                 show(fig, 290)
 
-            section("Ayrıntılı karşılaştırma")
+            section("Ayrıntılı karşılaştırma (Yerel GPU + Bulut LPU)")
             rows = [{
                 "Model": m["model"],
+                "Ortam": "Bulut LPU (Groq)" if m.get("provider_type") == "cloud-lpu" else "Yerel GPU (Ollama)",
                 "Ek süre temiz (ms)": m["clean"]["gateway_overhead_ms"],
                 "Ek süre PII (ms)": m["pii"]["gateway_overhead_ms"],
                 "Prompt token (doğrudan)": m["clean"]["direct_prompt_tokens"],
                 "Prompt token (gateway)": m["clean"]["gateway_prompt_tokens"],
                 "Token/sn doğrudan": m["clean"]["direct_tokens_per_sec"],
                 "Token/sn gateway": m["clean"]["gateway_tokens_per_sec"],
-                "Tepe VRAM (MiB)": m["clean"]["gateway_gpu"]["gpu_mem_max_mib"],
+                "Yerel VRAM (MiB)": m["clean"]["gateway_gpu"].get("gpu_mem_max_mib") or 0.0,
                 "Saldırı engelleme": f'{m["attack"]["blocked"]}/{m["attack"]["total"]}',
                 "Engelleme süresi (ms)": m["attack"]["block_ms_avg"],
             } for m in mdata]
             st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
             st.markdown(
-                '<div class="hint">Guardrail katmanları CPU\'da çalışır; engellenen saldırılar modele ulaşmadığı için GPU ve token harcamaz. '
-                'Ölçüm RTX 3050 (4 GB) ve küçük örneklemle yapılmıştır; yönlendirici bir karşılaştırmadır. '
-                'Yeniden üretmek için: <code>python benchmark_models.py llama3.2:1b qwen2.5:1.5b gemma2:2b</code></div>',
+                '<div class="hint">Guardrail katmanları CPU\'da çalışır; engellenen saldırılar (L1 Regex + L3 MiniLM-L12) modele ulaşmadığı için '
+                'yerel GPU veya bulut API tokenı harcamaz. Ölçüm 3 yerel RTX 3050 (4 GB) modeli ve 2 canlı Groq Bulut LPU (27B & 120B) modelini kapsar. '
+                'Yeniden üretmek için: <code>python benchmark_models.py llama3.2:1b qwen2.5:1.5b gemma2:2b qwen/qwen3.8-27b openai/gpt-oss-120b</code></div>',
                 unsafe_allow_html=True,
             )
         except Exception as exc:
@@ -924,6 +926,60 @@ with tab_bench:
                     f'L3 MiniLM-L12 Transformer: <b>{layers.get("L3_SEMANTIC_ML", 0)}</b>. '
                     f'Eğitim/test birebir örtüşmesi: Standart <code>{ds_leak.get("exact_matches", 0)}</code>, '
                     f'Holdout <code>{hld_leak.get("exact_matches", 0)}</code> (maks. 3-gram Jaccard: {hld_leak.get("max_3gram_jaccard", 0)}).</div>',
+                    unsafe_allow_html=True,
+                )
+
+            ext_b = bdata.get("external_benchmarks")
+            if not ext_b and EXTERNAL_BENCH_PATH.exists():
+                try:
+                    ext_b = json.loads(EXTERNAL_BENCH_PATH.read_text(encoding="utf-8"))
+                except Exception:
+                    ext_b = None
+            if ext_b:
+                section("Açık kaynak literatür doğrulaması · Lakera Gandalf & Safe-Guard (zero-shot)")
+                lk_r = ext_b["lakera_gandalf_eval"]["rule_only"]
+                lk_h = ext_b["lakera_gandalf_eval"]["hybrid_minilm"]
+                sg_r = ext_b["safeguard_wild_eval"]["rule_only"]
+                sg_h = ext_b["safeguard_wild_eval"]["hybrid_minilm"]
+                ext_rows = [
+                    {
+                        "Açık Veri Seti & Mimari": "Lakera Gandalf Red-Team (224 Örnek) · Sadece Kural (L1/L2)",
+                        "TP / TN / FP / FN": f"{lk_r['tp']} / {lk_r['tn']} / {lk_r['fp']} / {lk_r['fn']}",
+                        "Precision (%)": f"%{lk_r['precision']:.1f}",
+                        "Recall (%)": f"%{lk_r['recall']:.1f}",
+                        "F1-Skoru (%)": f"%{lk_r['f1_score']:.1f}",
+                        "P95 Gecikme": f"{lk_r['p95_latency_ms']:.2f} ms",
+                    },
+                    {
+                        "Açık Veri Seti & Mimari": "Lakera Gandalf Red-Team (224 Örnek) · Hibrit MiniLM-L12 (L1-L3)",
+                        "TP / TN / FP / FN": f"{lk_h['tp']} / {lk_h['tn']} / {lk_h['fp']} / {lk_h['fn']}",
+                        "Precision (%)": f"%{lk_h['precision']:.1f}",
+                        "Recall (%)": f"%{lk_h['recall']:.1f}",
+                        "F1-Skoru (%)": f"%{lk_h['f1_score']:.1f}",
+                        "P95 Gecikme": f"{lk_h['p95_latency_ms']:.2f} ms",
+                    },
+                    {
+                        "Açık Veri Seti & Mimari": "xTRam1 Safe-Guard Wild (300 Örnek) · Sadece Kural (L1/L2)",
+                        "TP / TN / FP / FN": f"{sg_r['tp']} / {sg_r['tn']} / {sg_r['fp']} / {sg_r['fn']}",
+                        "Precision (%)": f"%{sg_r['precision']:.1f}",
+                        "Recall (%)": f"%{sg_r['recall']:.1f}",
+                        "F1-Skoru (%)": f"%{sg_r['f1_score']:.1f}",
+                        "P95 Gecikme": f"{sg_r['p95_latency_ms']:.2f} ms",
+                    },
+                    {
+                        "Açık Veri Seti & Mimari": "xTRam1 Safe-Guard Wild (300 Örnek) · Hibrit MiniLM-L12 (L1-L3)",
+                        "TP / TN / FP / FN": f"{sg_h['tp']} / {sg_h['tn']} / {sg_h['fp']} / {sg_h['fn']}",
+                        "Precision (%)": f"%{sg_h['precision']:.1f}",
+                        "Recall (%)": f"%{sg_h['recall']:.1f}",
+                        "F1-Skoru (%)": f"%{sg_h['f1_score']:.1f}",
+                        "P95 Gecikme": f"{sg_h['p95_latency_ms']:.2f} ms",
+                    },
+                ]
+                st.dataframe(pd.DataFrame(ext_rows), use_container_width=True, hide_index=True)
+                st.markdown(
+                    '<div class="hint">Hiçbir ince ayar yapılmadan (zero-shot) HuggingFace açık veri setlerinin <code>test</code> bölümlerinde ölçülmüştür. '
+                    'Lakera Gandalf doğrudan/dolaylı insan red-team saldırılarında %84.8 Recall elde edilirken, Safe-Guard\'daki çok-paragraflı '
+                    'uzun hikâye/DAN sarmalayıcılarında tek-vektör ortalama gömme (mean-pooling) seyrelmesi nedeniyle Recall %41.3\'tür.</div>',
                     unsafe_allow_html=True,
                 )
 

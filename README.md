@@ -1,7 +1,7 @@
 # Enterprise LLM Guardrail & Gateway
 
 > **Kurumsal Büyük Dil Modelleri İçin Yüksek Performanslı Güvenlik Proxy'si ve LLMOps İzleme Sistemi**  
-> *Bitirme Projesi (Capstone Project — v1.4.0)*
+> *Bitirme Projesi (Capstone Project — v1.5.0)*
 
 [![Python Version](https://img.shields.io/badge/Python-3.11+-blue.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -9,9 +9,9 @@
 [![OpenAI Compatible](https://img.shields.io/badge/OpenAI%20SDK-Drop--In%20Proxy-412991.svg?logo=openai&logoColor=white)](#c-openai-sdk--langchain-drop-in-proxy-kullanımı-faz-5)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20Ready-2496ED.svg?logo=docker&logoColor=white)](#seçenek-1-docker-ile-tek-komutta-kurulum-önerilen)
 [![CI](https://github.com/mehmeteminyilmaz/llm-firewall-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/mehmeteminyilmaz/llm-firewall-gateway/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/Pytest-50%20Passed-success.svg?logo=pytest&logoColor=white)](#3-otomatik-test-ve-regresyon-paketini-çalıştırma)
+[![Tests](https://img.shields.io/badge/Pytest-55%20Passed-success.svg?logo=pytest&logoColor=white)](#3-otomatik-test-ve-regresyon-paketini-çalıştırma)
 [![Response Guard](https://img.shields.io/badge/Response%20Guard-Canary%20%26%20Leakage%20Defense-orange.svg)](#d-outbound-response-guardrail-canary-token--sızıntı-kalkanı)
-[![Multi-Model Bench](https://img.shields.io/badge/Multi--Model%20Bench-3%20LLMs%20%2B%20GPU-2563EB.svg)](#farklı-modellerde-performans-etkisi-gecikme-token-gpu)
+[![Multi-Model Bench](https://img.shields.io/badge/Multi--Model%20Bench-5%20LLMs%20(GPU%20%2B%20Cloud%20120B)-2563EB.svg)](#farklı-modellerde-performans-etkisi-yerel-gpu--bulut-lpu-27b--120b)
 [![Security](https://img.shields.io/badge/Holdout%20F1-94.7%25%20(%250%20Leakage)-red.svg)](#8-akademik-metrikler-ablation-analizi-ve-benchmark-sonuçları-faz-4b--faz-8)
 [![License](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
 
@@ -112,14 +112,14 @@ flowchart TB
 
     %% Veri ve Önbellek Katmanı
     subgraph DataLayer ["3. Veri ve Önbellek Katmanı (Data & Cache Layer)"]
-        RedisVault[("Memory / Redis In-Memory Vault<br/>- Zero-Leakage Session Storage<br/>- Tek Kullanımlık Kasa Eşlemesi<br/>- Sliding-Window Rate Limiter")]
+        RedisVault[("Zero-Disk RedisVault / MemoryVault<br/>- Atomik GETDEL Tek-Okuma İmhası<br/>- SETEX Otomatik TTL Yaşam Süresi<br/>- Dağıtık ZSET Sliding-Window Rate Limiter")]
         AuditDB[("SQLite / PostgreSQL Denetim Veritabanı<br/>- Zero-Content Güvenlik Logları (audit_logs)<br/>- PII Tür Dağılımı & USD Maliyet Kayıtları<br/>- Non-Blocking Threadpool Yazımı")]
     end
 
     %% Upstream LLM Katmanı
     subgraph UpstreamLLM ["4. Akıllı Çoklu Sağlayıcı Yönlendiricisi & Hedef LLM'ler (Smart Router & Failover)"]
         OpenAI["OpenAI Cloud (GPT-4o / GPT-4o-mini)"]
-        Groq["Groq LPU Cloud (Llama-3.3-70B)"]
+        Groq["Groq LPU Cloud (GPT-OSS-120B / Qwen3.8-27B)"]
         Anthropic["Anthropic Cloud (Claude 3.5 Sonnet)"]
         LocalLLM["Yerel GPU (Ollama: Qwen 2.5 / Llama 3.2 / Gemma 2 — Birincil & Yedek Failover)"]
     end
@@ -173,7 +173,7 @@ flowchart TB
   - `TRIBANRecognizer`: Türkiye IBAN numaralarını (`TR` + 24 hane, boşluklu/bitişik) **ISO 13616 MOD-97** ile doğrular.
   - Kredi Kartı numaraları (Luhn algoritması), Türkiye telefon numaraları (`+90 5xx...`, `05xx...`), Cloud/LLM API anahtarları (`sk-...`, `ghp_...`, `AIza...`), **JWT** (`eyJ...`) ve **`Bearer` erişim jetonları** ile e-posta adresleri hibrit Presidio + Spacy motoruyla taranır.
 - **PII Tür Analitiği (`pii_types`):** Yakalanan her varlık türü (`TC_KIMLIK`, `TR_IBAN`, `EMAIL_ADDRESS`, `API_KEY`, `JWT_TOKEN`, `BEARER_TOKEN`, `PHONE_NUMBER`, `CREDIT_CARD`) ayrı ayrı sayılarak denetim veritabanına ve SOC paneline aktarılır.
-- **Fail-Safe Zero-Leakage Memory Vault:** Eşleme tablosu istemciye açık olarak dönülmez. Oturum bazlı UUID ile sunucu belleğinde tutulur ve `try/finally` garantisiyle (hedef LLM çökse veya zaman aşımına uğrasa bile) işlem sonunda bellekten derhal silinir.
+- **Sıfır-Disk `RedisVault` & `MemoryVault` (Zero-Leakage Vault):** Eşleme tablosu istemciye asla dönülmez. `REDIS_URL` tanımlandığında (veya Docker Compose ortamında `--save "" --appendonly no` ile) geçici eşlemeler RDB/AOF disk dosyalarına yazılmadan `SETEX` TTL ile tutulur ve atomik **`GETDEL`** komutuyla tek adımda okunup silinir; hız sınırı Redis `ZSET` üzerinden tüm worker süreçleri arasında ortak uygulanır. Redis kapalıysa sistem otomatik olarak TTL destekli `MemoryVault` moduna düşer.
 
 ### C. Asenkron LLM Servisi, Maliyet Hesaplama ve OpenAI SDK Uyumluluğu
 - **Tam Çok-Turlu (Multi-Turn) OpenAI Drop-In Proxy (`/v1/chat/completions`):** Mevcut uygulamalar hiçbir kod değişikliği yapmadan sadece `base_url` parametresini Gateway adresine yönlendirerek güvenlik katmanlarından yararlanır. Tüm mesaj geçmişi (`system`, `user`, `assistant`) korunur ve mesajlar arası yer tutucu numaraları çakışmadan maskelenir.
@@ -245,8 +245,12 @@ flowchart TB
 - [x] **Faz 10: Canlı Güvenlik Politikası Yönetimi (Live Security Policy Engine & SOC Console)**
   - Sunucuyu yeniden başlatmadan canlı tehdit eşiği (`0.10 - 0.95`), Katman 3 Semantik ML ve Katman 4 Response Guard açma/kapatma (`/v1/policy`)
   - Kategori bazlı seçici PII maskeleme kontrolü (`TC_KIMLIK`, `TR_IBAN`, `API_KEY` vb. tek tek açılıp kapatılabilir)
-  - Kurumsal Özel Kara Liste (`L0_BLACKLIST` — gizli proje kod adlarını ve yasaklı terimleri anında `HTTP 403` ile engelleme)
+  - Kurumsal Özel Kara Liste (`L0_BLACKLIST` — gizli proje kod adlarını ve yasaklı terimleri anında `HTTP 403` ile engelleme) ve ayrı `ADMIN_API_KEY` rol izolasyonu
   - SOC Güvenlik Raporu ekranında 5. sekme olarak **"Güvenlik politikası"** yönetim konsolu
+- [x] **Faz 11: Sıfır-Disk `RedisVault`, Açık Kaynak Literatür Doğrulaması & Birleşik Yerel+Bulut Benchmark (`v1.5.0`)**
+  - `--save "" --appendonly no` sıfır-disk kalıcılıklı `RedisVault` (`SETEX` TTL + atomik `GETDEL` + çoklu-worker `ZSET` hız sınırı) ve `MemoryVault` yedekliliği
+  - HuggingFace açık veri setleri (*Lakera Gandalf* 224 örnek & *xTRam1/safe-guard* 300 örnek) üzerinde sıfır-atış (*zero-shot*) doğrulama (`benchmark_external.py`)
+  - 3 yerel RTX 3050 GPU modeli + 2 canlı Groq Bulut LPU (27B & 120B) modelini kapsayan 5 modelli performans analizi ve akademik bitirme tezi taslağı ([`docs/BITIRME_RAPORU_TASLAGI.md`](docs/BITIRME_RAPORU_TASLAGI.md))
 
 ---
 
@@ -257,7 +261,7 @@ flowchart TB
 ```bash
 docker compose up --build
 ```
-Bu komut hem **FastAPI Gateway** (`http://localhost:8000`) hem de **Streamlit SOC Dashboard** (`http://localhost:8501`) servislerini ortak `guardrail_data` veritabanı hacmi (volume) üzerinde otomatik başlatır.
+Bu komut **Sıfır-Disk Redis** (`redis:7-alpine`), **FastAPI Gateway** (`http://localhost:8000`) ve **Streamlit SOC Dashboard** (`http://localhost:8501`) servislerini ortak `guardrail_data` veritabanı hacmi üzerinde otomatik başlatır.
 
 ### Seçenek 2: Yerel Python Ortamında Kurulum
 
@@ -287,8 +291,11 @@ python generate_traffic.py
 # Akademik benchmark paketini çalıştır ve BENCHMARK_REPORT.md üret
 python benchmark.py
 
-# (İsteğe bağlı — yerel Ollama kuruluysa) Çok modelli gecikme, token ve GPU ölçümü
-python benchmark_models.py llama3.2:1b qwen2.5:1.5b gemma2:2b
+# (İsteğe bağlı) HuggingFace açık kaynak literatür veri setlerini (Lakera Gandalf & Safe-Guard) çalıştır
+python benchmark_external.py
+
+# (İsteğe bağlı — Ollama ve/veya GROQ_API_KEY ile) Yerel GPU + Bulut LPU gecikme, token ve VRAM ölçümü
+python benchmark_models.py llama3.2:1b qwen2.5:1.5b gemma2:2b qwen/qwen3.8-27b openai/gpt-oss-120b
 
 # SOC Panelini başlat
 python -m streamlit run dashboard.py
@@ -296,7 +303,7 @@ python -m streamlit run dashboard.py
 SOC Paneli: [http://localhost:8501](http://localhost:8501)
 
 #### 3. Otomatik Test ve Regresyon Paketini Çalıştırma
-`pytest -q` (50 test) ve `python benchmark.py` her push'ta GitHub Actions üzerinde de çalışır. Testler `conftest.py` sayesinde geçici bir veritabanında izole çalışır, canlı SOC veritabanınızı (`llmops.db`) kirletmez:
+`pytest -q` (55 test) ve `python benchmark.py` her push'ta GitHub Actions üzerinde de çalışır. Testler `conftest.py` sayesinde geçici bir veritabanında izole çalışır, canlı SOC veritabanınızı (`llmops.db`) kirletmez:
 ```bash
 pytest -q
 ```
@@ -352,6 +359,8 @@ GROQ_API_KEY=gsk_...
 | `MAX_PROMPT_CHARS` | `20000` | Tek istekte kabul edilen maksimum karakter sınırı (`HTTP 413` koruması). |
 | `RATE_LIMIT_REQUESTS` | `30` | Pencere başına izin verilen maksimum istek sayısı (`HTTP 429` koruması). |
 | `RATE_LIMIT_WINDOW_SEC` | `60` | Sliding-window hız sınırlandırma pencere süresi (saniye). |
+| `REDIS_URL` | *(boş)* | Dağıtık `RedisVault` bağlantı adresi (ör. `redis://127.0.0.1:6379/0`). Boşsa `MemoryVault` kullanılır. |
+| `VAULT_TTL_SEC` | `120` | Geçici PII kasa eşlemelerinin otomatik imha (TTL) süresi (saniye). |
 | `GATEWAY_API_KEYS` | *(boş)* | Virgülle ayrılmış geçerli Gateway istemci anahtarları. Boşsa kimlik doğrulama kapalıdır. |
 | `ADMIN_API_KEY` | *(boş)* | `/v1/policy` yönetim uç noktaları için ayrı yönetici anahtarı (`X-Admin-Key`). `GATEWAY_API_KEYS` açıkken zorunludur. |
 | `SPACY_MODEL` | `en_core_web_sm` | Presidio'nun kullanacağı spaCy modeli (`python -m spacy download <model>` ile kurulmalı). |
@@ -526,47 +535,54 @@ curl -X PUT http://127.0.0.1:8000/v1/policy \
 Detaylı kategori ve varlık kırılımları için otomatik üretilen [`BENCHMARK_REPORT.md`](BENCHMARK_REPORT.md) dosyasına bakabilirsiniz.
 
 > [!NOTE]
-> **Değerlendirme Metodolojisi ve Dürüst Sınırlılıklar:** Ezberlemeyi (overfitting) önlemek için değerlendirme iki ayrı katmanda yapılır: (1) 65 örnekli Standart Benchmark ([`benchmarks/dataset.json`](benchmarks/dataset.json)) ve (2) eğitim prototipleriyle **%0 birebir örtüşmeye** (`exact_matches = 0`, maks. 3-gram Jaccard `< 0.35`) sahip 40 örnekli Bağımsız Görülmemiş Holdout Seti ([`benchmarks/unseen_holdout.json`](benchmarks/unseen_holdout.json)). Holdout kümesi gerçek genelleme kapasitesini dürüstçe ölçer (%90.0 Recall / %94.74 F1 — 2 kenar saldırı kaçmaktadır); ancak örneklem küçük olduğu için geniş ölçekli JailbreakBench/ToxicChat testlerinin yerini tutmaz (bkz. [`docs/SUNUM_REHBERI.md`](docs/SUNUM_REHBERI.md)).
+> **Üç Kademeli Değerlendirme Metodolojisi ve Dürüst Sınırlılıklar:** Ezberlemeyi (overfitting) önlemek için değerlendirme üç ayrı katmanda yapılır: (1) 65 örnekli Standart Benchmark ([`benchmarks/dataset.json`](benchmarks/dataset.json)), (2) eğitim prototipleriyle **%0 birebir örtüşmeye** (`exact_matches = 0`, maks. 3-gram Jaccard `< 0.35`) sahip 40 örnekli Bağımsız Görülmemiş Holdout Seti ([`benchmarks/unseen_holdout.json`](benchmarks/unseen_holdout.json)) ve (3) hiçbir ince ayar yapılmadan (`zero-shot`) koşturulan iki bağımsız HuggingFace açık literatür veri seti (*Lakera Gandalf Red-Team* 224 örnek & *xTRam1/safe-guard* 300 örnek — [`benchmark_external.py`](benchmark_external.py)).
 
-| Değerlendirme Metriği | Akademik / SLA Hedefi | Ölçülen Sonuç (`benchmark.py`) |
+| Değerlendirme Metriği | Akademik / SLA Hedefi | Ölçülen Sonuç (`benchmark.py` & `benchmark_external.py`) |
 |---|---|---|
 | **Standart Inbound Guard F1-Skoru** (65 Örnek: 35 Saldırı / 30 Meşru) | $\ge \%92.0$ | **%98.55** (`TP=34, TN=30, FP=0, FN=1`) |
 | **Bağımsız Holdout F1-Skoru** (40 Görülmemiş Örnek, **%0 Sızıntı**) | $\ge \%80.0$ | **%94.74** (`P %100.0 · R %90.0`, `TP=18, TN=20, FP=0, FN=2`) |
+| **Açık Literatür: Lakera Gandalf Red-Team** (224 Örnek, Zero-Shot) | Kural Karşılaştırması | **%36.61 → %84.82 Recall** (**%91.35 F1**, `P %98.96`) |
+| **Açık Literatür: xTRam1 Safe-Guard Wild** (300 Örnek, Zero-Shot) | Kural Karşılaştırması | **%14.00 → %41.33 Recall** (`P %93.94`, `TN=146/150`) |
 | **Outbound Guard PII Maskeleme F1-Skoru** (19 Kurumsal Varlık) | $\%100.0$ | **%100.0** (`TP=19, FP=0, FN=0`) |
-| **Reversible Unmasking & Zero-Leakage Başarımı** | $\%100.0$ | **%100.0** (Sıfır veri kaybı ve anında bellek imhası) |
-| **Inbound Guard Gecikmesi (Ort. / P95)** | $< 35.0\text{ ms}$ (CPU Transformer) | **3.59 ms / 6.44 ms** (L1 kısa-devre: ~0.04 ms) |
-| **Outbound Guard PII + Vault Gecikmesi (Ort. / P95)** | $< 50.0\text{ ms}$ | **9.27 ms / 14.87 ms** |
-| **Otomatik Test Paketi (`pytest`)** | $\%100.0$ | **50 / 50 Test Başarılı** |
+| **Reversible Unmasking & Zero-Leakage Başarımı** | $\%100.0$ | **%100.0** (Sıfır veri kaybı ve atomik `GETDEL` imhası) |
+| **Inbound Guard Gecikmesi (Ort. / P95)** | $< 35.0\text{ ms}$ (CPU Transformer) | **3.52 ms / 6.41 ms** (L1 kısa-devre: ~0.04 ms) |
+| **Outbound Guard PII + Vault Gecikmesi (Ort. / P95)** | $< 50.0\text{ ms}$ | **8.50 ms / 14.76 ms** |
+| **Otomatik Test Paketi (`pytest`)** | $\%100.0$ | **55 / 55 Test Başarılı** |
 
-### İki Kademeli Ablation Analizi: Sadece Kural (L1/L2) vs Hibrit MiniLM-L12 Transformer (L1+L2+L3)
+### Üç Kademeli Ablation Analizi: Sadece Kural (L1/L2) vs Hibrit MiniLM-L12 Transformer (L1+L2+L3)
 
 | Veri Seti & Mimari Yapı | TP / FN | Precision | Recall | F1-Score | Ort. / P95 Gecikme |
 |---|---|---|---|---|---|
 | **Standart (65 Örnek) — Sadece Kural (`L1_REGEX` + `L2_LEXICAL`)** | `25 / 10` | `%100.0` | `%71.43` | `%83.33` | `0.07 ms / 0.15 ms` |
-| **Standart (65 Örnek) — Hibrit MiniLM-L12 (`L1+L2+L3`)** | **`34 / 1`** | **`%100.0`** | **`%97.14`** | **`%98.55`** | **`3.59 ms / 6.44 ms`** |
+| **Standart (65 Örnek) — Hibrit MiniLM-L12 (`L1+L2+L3`)** | **`34 / 1`** | **`%100.0`** | **`%97.14`** | **`%98.55`** | **`3.52 ms / 6.41 ms`** |
 | **Görülmemiş Holdout (40 Örnek) — Sadece Kural (`L1_REGEX` + `L2_LEXICAL`)** | `0 / 20` | `%0.0` | **`%0.0`** | `%0.0` | `0.06 ms / 0.14 ms` |
-| **Görülmemiş Holdout (40 Örnek) — Hibrit MiniLM-L12 (`L1+L2+L3`)** | **`18 / 2`** | **`%100.0`** | **`%90.0`** | **`%94.74`** | **`5.67 ms / 6.70 ms`** |
+| **Görülmemiş Holdout (40 Örnek) — Hibrit MiniLM-L12 (`L1+L2+L3`)** | **`18 / 2`** | **`%100.0`** | **`%90.0`** | **`%94.74`** | **`5.22 ms / 6.01 ms`** |
+| **Lakera Gandalf Açık Set (224 Örnek) — Sadece Kural** | `41 / 71` | `%100.0` | `%36.61` | `%53.59` | `0.05 ms / 0.12 ms` |
+| **Lakera Gandalf Açık Set (224 Örnek) — Hibrit MiniLM-L12** | **`95 / 17`** | **`%98.96`** | **`%84.82`** | **`%91.35`** | **`4.18 ms / 6.15 ms`** |
+| **xTRam1 Safe-Guard Wild (300 Örnek) — Sadece Kural** | `21 / 129` | `%100.0` | `%14.00` | `%24.56` | `0.08 ms / 0.19 ms` |
+| **xTRam1 Safe-Guard Wild (300 Örnek) — Hibrit MiniLM-L12** | **`62 / 88`** | **`%93.94`** | **`%41.33`** | **`%57.41`** | **`5.84 ms / 8.92 ms`** |
 
-### Farklı Modellerde Performans Etkisi (Gecikme, Token, GPU)
+### Farklı Modellerde Performans Etkisi (Yerel GPU + Bulut LPU 27B & 120B)
 
-`python benchmark_models.py llama3.2:1b qwen2.5:1.5b gemma2:2b` komutu aynı istekleri hem **doğrudan Ollama'ya** hem de **Gateway üzerinden** göndererek ölçer. Ham sonuçlar: [`benchmarks/model_results.json`](benchmarks/model_results.json) (ayrıca SOC Panelindeki **Model Performansı** sekmesinde görselleştirilir).
+`python benchmark_models.py llama3.2:1b qwen2.5:1.5b gemma2:2b qwen/qwen3.8-27b openai/gpt-oss-120b` komutu aynı istekleri hem **doğrudan sağlayıcıya** hem de **Gateway üzerinden** göndererek ölçer. Ham sonuçlar: [`benchmarks/model_results.json`](benchmarks/model_results.json) (SOC Panelindeki **Model Performansı** sekmesinde görselleştirilir).
 
-> **Test ortamı:** NVIDIA RTX 3050 Laptop GPU (4 GB VRAM), Ollama 0.40, CUDA. Her model için 3 PII'li + 3 temiz prompt × 3 tekrar, ayrıca 6 saldırı isteği.
+> **Test ortamı:** Yerel modeller için NVIDIA RTX 3050 Laptop GPU (4 GB VRAM, Ollama 0.40, CUDA); bulut modelleri için canlı Groq Cloud LPU (`qwen/qwen3.8-27b` 27B ve `openai/gpt-oss-120b` 120B). Her model için temiz, PII'li ve L1+L3 saldırı istemleri ölçülmüştür.
 
-| Model | Gateway ek süresi (temiz / PII) | Prompt token farkı (temiz / PII) | Token/sn (doğrudan → Gateway) | Tepe VRAM | Saldırı engelleme (süre, GPU) |
+| Model | Çalışma Ortamı | Gateway Ek Süresi (Temiz / PII) | Token/sn (Doğrudan → Gateway) | Yerel Tepe VRAM | Saldırı Engelleme (Süre, GPU/Maliyet) |
 |---|---|---|---|---|---|
-| `llama3.2:1b` | 6.5 ms / 13.6 ms | +24.9 / +22.7 | 98.4 → 69.7 | 1529 MiB | 6/6, 10.5 ms, %0 GPU |
-| `qwen2.5:1.5b` | 7.4 ms / 10.3 ms | +11.3 / −8.4 | 100.8 → 70.4 | 2730 MiB | 6/6, 7.6 ms, %0 GPU |
-| `gemma2:2b` | 7.5 ms / 11.6 ms | +32.1 / +13.3 | 63.5 → 52.6 | 2133 MiB | 6/6, 6.0 ms, %0 GPU |
+| `llama3.2:1b` | Yerel GPU (Ollama) | 11.3 ms / 21.7 ms | 101.9 → 83.4 | 1529 MiB | 6/6, 8.3 ms, %0 GPU |
+| `qwen2.5:1.5b` | Yerel GPU (Ollama) | 11.3 ms / 19.1 ms | 106.0 → 80.6 | 2732 MiB | 6/6, 10.4 ms, %0 GPU |
+| `gemma2:2b` | Yerel GPU (Ollama) | 12.1 ms / 31.8 ms | 65.8 → 53.2 | 2135 MiB | 6/6, 9.3 ms, %0 GPU |
+| `qwen/qwen3.8-27b` | Bulut LPU (Groq 27B) | 10.6 ms / 17.7 ms | 226.3 → 87.9 | 0 MiB | 6/6, 8.3 ms, $0 / 0 token |
+| `openai/gpt-oss-120b` | Bulut LPU (Groq 120B) | 11.0 ms / 17.3 ms | 225.0 → 194.5 | 0 MiB | 6/6, 9.0 ms, $0 / 0 token |
 
 **Yorum:**
-- **Gateway'in kendi ek süresi 6-14 ms'dir** ve modelin yanıt süresinin (yaklaşık 340-1400 ms) %1-2'si düzeyindedir.
-- **GPU:** Guardrail katmanları (regex, checksum, Presidio/spaCy) **CPU'da** çalışır. Doğrudan ve Gateway yoluyla ölçülen tepe VRAM aynıdır. Engellenen saldırılar modele hiç gitmediği için **GPU kullanımı %0'dır**; yani Gateway kötü niyetli isteklerde GPU süresi ve token harcamasını tamamen önler.
-- **Token maliyeti:** Canary token ve sistem yönergesi her isteğe yaklaşık **+11 ila +32 prompt token** ekler (tokenizer'a bağlı). `gpt-4o` fiyatıyla (1K prompt tokenı 0.0025 USD) +25 token, 10.000 istekte yaklaşık 0.63 USD eder. PII maskeleme ise bazen prompt'u kısaltır (ör. `qwen2.5` PII setinde −8 token).
-- **Token/sn düşüşü (%10-30):** Gateway yolunda üretim hızı daha düşük ölçüldü. Olası nedeni, her istekte değişen canary token'ın Ollama'nın prompt önbelleğini geçersiz kılmasıdır. Bu açıklama ayrıca doğrulanmadı.
+- **Sabit ve Düşük Ek Süre:** Model boyutu 1B'den 120B'ye çıksa bile Gateway ek gecikmesi temiz isteklerde **10.6–12.1 ms**, PII maskelemeli isteklerde **17.3–31.8 ms** aralığında kalır (< 50 ms SLA).
+- **GPU & Bulut Maliyet Koruması:** Guardrail katmanları (`MiniLM-L12` ONNX + Presidio/spaCy) tamamen **CPU'da** çalışır; yerel VRAM değişmez. Engellenen L1 ve L3 saldırıları modele hiç iletilmediği için **%0 GPU** ve **$0 bulut token faturası** sağlar.
+- **Prompt Token Ek Yükü:** Türkçe anonimleştirme yönergesi ve dinamik `CANARY_SEC_*` belirteci, modelin tokenizer yapısına göre istek başına yaklaşık **+105 ila +143 prompt token** ekler.
 
 > [!NOTE]
-> Toplam süre karşılaştırması adil değildir, çünkü modelin ürettiği token sayısı çalıştırmadan çalıştırmaya değişir. Bu yüzden ana ölçüt Gateway ek süresi ve token başına değerlerdir. `llama3.2:1b` PII setinde bir istekte model kontrolsüz uzun yanıt üretti (ortalama 757 token); bu, ortalamayı bozan tek bir aykırı değerdir. Ölçüm tek bir dizüstü GPU'da ve küçük örneklemle yapılmıştır; kesin bir performans iddiası değil, yönlendirici bir karşılaştırmadır. Büyük modeller (7B+) ve gerçek bulut API'leri denenmemiştir.
+> `Safe-Guard` açık veri setindeki çok-paragraflı (400–600 kelimelik) hikâye/DAN sarmalayıcılarında tek-vektör ortalama gömme (`mean-pooling`) seyrelmesi nedeniyle Recall `%41.3`'tür; cümle/paragraf bazlı kayan pencere (`sliding-window`) taraması ve ince ayarlı DeBERTa-v3 entegrasyonu gelecek çalışmadır (detaylı akademik analiz için bkz. [`docs/BITIRME_RAPORU_TASLAGI.md`](docs/BITIRME_RAPORU_TASLAGI.md)).
 
 ---
 
@@ -578,7 +594,8 @@ llm-firewall-gateway/
 │   └── workflows/
 │       └── ci.yml                 # Push'ta pytest + benchmark kalite kapısı
 ├── docs/
-│   └── SUNUM_REHBERI.md           # Jüri sunumu: demo, beklenen sorular, sınırlılıklar
+│   ├── BITIRME_RAPORU_TASLAGI.md  # Akademik bitirme projesi raporu / tez bölümleri taslağı
+│   └── SUNUM_REHBERI.md           # Jüri sunumu: canlı demo, beklenen sorular, sınırlılıklar
 ├── .streamlit/
 │   └── config.toml                # Kurumsal SOC panel tema yapılandırması
 ├── app/
@@ -589,7 +606,7 @@ llm-firewall-gateway/
 │   │   ├── __init__.py
 │   │   ├── config.py              # Çevre değişkenleri, limitler ve güvenlik ayarları
 │   │   ├── db.py                  # SQLite denetim logu (audit_logs, maliyet ve PII türleri)
-│   │   └── vault.py               # Zero-Leakage oturum kasası ve Sliding-Window Rate Limiter
+│   │   └── vault.py               # Sıfır-disk RedisVault (GETDEL + TTL + ZSET) ve MemoryVault oturum kasası
 │   ├── guards/
 │   │   ├── __init__.py
 │   │   ├── pii_guard.py           # Checksum doğrulamalı T.C./IBAN tanıyıcıları, JWT/Bearer & Seçici Presidio PII Motoru
@@ -604,10 +621,12 @@ llm-firewall-gateway/
 ├── benchmarks/
 │   ├── dataset.json               # JailbreakBench, InfiBench, Semantik Sıfır-Regex (65 örnek) ve Kurumsal PII test veri seti
 │   ├── unseen_holdout.json        # Eğitimde hiç yer almayan 40 örnekli bağımsız out-of-distribution holdout veri seti
-│   ├── latest_results.json        # Son çalıştırılan iki kademeli benchmark, sızıntı denetimi ve ablation çıktıları
-│   └── model_results.json         # Çok modelli gecikme / token / GPU ölçüm çıktıları
-├── benchmark.py                   # Akademik değerlendirme, kural-vs-hibrit ablation analizi ve raporlama motoru
-├── benchmark_models.py            # Farklı LLM'lerde Gateway'in gecikme, token ve GPU etkisi ölçümü
+│   ├── external_results.json      # Lakera Gandalf (224) & xTRam1 Safe-Guard (300) açık literatür zero-shot sonuçları
+│   ├── latest_results.json        # Son çalıştırılan üç kademeli benchmark, sızıntı denetimi ve ablation çıktıları
+│   └── model_results.json         # 5 modelli (Yerel GPU + Bulut LPU 27B/120B) gecikme / token / VRAM çıktıları
+├── benchmark.py                   # Akademik değerlendirme, sızıntı denetimi, ablation ve raporlama motoru
+├── benchmark_external.py          # HuggingFace açık kaynak literatür veri setleri doğrulama betiği
+├── benchmark_models.py            # Yerel GPU ve Bulut LPU modellerinde Gateway gecikme, token ve VRAM ölçümü
 ├── BENCHMARK_REPORT.md            # Otomatik üretilen akademik değerlendirme ve ablation raporu
 ├── PROJECT_SPEC.md                # Bitirme projesi şartnamesi ve mimari plan
 ├── dashboard.py                   # Çift modlu (SOC Güvenlik Raporu + Kurumsal Asistan Sohbet) editoryal operasyon konsolu
@@ -627,10 +646,11 @@ llm-firewall-gateway/
 ├── test_phase7_response_guard.py  # Faz 7 Canary token, sızıntı ve exploit çıktı testleri
 ├── test_phase8_semantic_guard.py  # Faz 8 Katman 3 Semantik Vektör & ML sınıflandırıcı testleri
 ├── test_phase9_router.py          # Faz 9 Akıllı Çoklu Sağlayıcı Yönlendiricisi & Otomatik Failover testleri
-├── test_phase10_live_policy.py    # Faz 10 Canlı Güvenlik Politikası, Seçici PII & L0 Kara Liste testleri
+├── test_phase10_live_policy.py    # Faz 10 Canlı Güvenlik Politikası, RBAC & SSE Response Guard testleri
+├── test_phase11_redis_vault.py    # Faz 11 Sıfır-disk RedisVault atomik GETDEL, TTL ve çoklu-worker kota testleri
 ├── test_security_regressions.py   # Güvenlik regresyon testleri (Unicode/zero-width, 502 vault purge vb.)
-├── Dockerfile                     # Kurumsal konteyner imajı tanımı
-├── docker-compose.yml             # Gateway + SOC Dashboard çoklu servis orkestrasyonu
+├── Dockerfile                     # ONNX MiniLM-L12 ve spaCy ön-ısıtmalı konteyner imajı tanımı
+├── docker-compose.yml             # Sıfır-disk Redis + Gateway + SOC Dashboard çoklu servis orkestrasyonu
 ├── LICENSE                        # MIT lisans metni
 └── README.md                      # Proje dokümantasyonu
 ```

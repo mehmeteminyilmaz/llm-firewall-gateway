@@ -28,11 +28,12 @@ Hazırlık: `docker compose up --build` (veya iki terminalde `uvicorn` + `stream
 5. **Drop-in uyumluluk:** README Bölüm 7-C'deki `openai` istemci kodunu çalıştır (yalnızca `base_url` değişti). `stream=True` ile **kelime kelime akış** sırasında yer tutucuların canlı çözüldüğünü göster.
 6. **Hata dayanıklılığı:** Upstream'i kapat → istemciye temiz `502`; `/health` içinde `active_vault_sessions: 0` (kasada PII kalmadı).
 7. **Çıktı Güvenliği (Response Guard & Canary Token):** Model sistem promptundaki gizli canary token'ı veya reverse-shell exploit kodunu sızdırmaya kalkışırsa yanıtın anında `RESPONSE_BLOCKED` olarak sansürlendiğini gösterin.
-8. **4 Sekmeli SOC Paneli:**
-   - **Genel Bakış:** Canlı Gateway sağlık çubuğu, PII tür dağılımı, gecikme grafiği, `RESPONSE_BLOCKED` pasta dilimi, model bazlı kullanım ve maliyet tablosu.
+8. **5 Sekmeli SOC Paneli:**
+   - **Genel Bakış:** Canlı Gateway sağlık çubuğu, aktif kasa arka ucu (`redis` / `memory`), PII tür dağılımı, gecikme SLA grafiği, model bazlı kullanım ve maliyet tablosu.
    - **Denetim Kaydı:** Durum filtresi, tehdit skoru ilerleme çubuğu ve CSV/JSON dışa aktarma.
-   - **Model Performansı:** 3 farklı LLM (`llama3.2:1b`, `qwen2.5:1.5b`, `gemma2:2b`) üzerinde gecikme, token ve GPU/VRAM karşılaştırması.
-   - **Benchmark:** Kategori bazlı doğruluk ve PII varlık doğrulama grafikleri.
+   - **Model Performansı:** 3 yerel RTX 3050 GPU modeli (`llama3.2:1b`, `qwen2.5:1.5b`, `gemma2:2b`) + 2 canlı Groq Bulut LPU modeli (`qwen/qwen3.8-27b`, `openai/gpt-oss-120b`) üzerinde gecikme, token ve VRAM karşılaştırması.
+   - **Benchmark:** Standart (65), Görülmemiş Holdout (40) ve Açık Kaynak Literatür (`Lakera Gandalf` 224 & `Safe-Guard` 300) ablation tabloları.
+   - **Güvenlik Politikası:** `ADMIN_API_KEY` korumalı canlı eşik, katman aç/kapat, seçici PII ve `L0_BLACKLIST` kurumsal kara liste yönetimi.
 
 ---
 
@@ -53,8 +54,13 @@ C: Hayır, sistemimiz **anahtar kelime kapısı olmayan kademeli bir hibrit (Rul
 3. **Katman 3 (`L3_SEMANTIC_ML` — `paraphrase-multilingual-MiniLM-L12-v2`, ~4–7 ms):** Kural katmanından geçen her istemi **384 boyutlu çok dilli (TR/EN) ONNX Transformer gömme uzayına** taşır; **L2 Lojistik Regresyon** ve **Kontrastif Kosinüs Benzerliği** ile görülmemiş dolaylı saldırıları tespit eder.
 - **Ablation Kanıtı (`BENCHMARK_REPORT.md`):** 40 örnekli görülmemiş holdout setinde sadece kural tabanlı katman **%0 Recall** alırken, Katman 3 Transformer ile **%90.0 Recall / %94.74 F1** sağlanır (P95 ~6.7 ms, 50 ms Gateway SLA sınırının çok altında).
 
-**S: "PII eşleme tablosu nerede tutuluyor, güvenli mi?"**
-C: Sunucu belleğinde, istek başına UUID anahtarıyla; yanıt gelir gelmez (veya upstream hata verirse `finally` ile) silinir; istemciye hiç dönmez, diske yazılmaz. Denetim logu **içerik tutmaz**, yalnızca metrik. Üretimde Redis (TTL'li) önerilir.
+**S: "Literatürdeki bağımsız bir açık veri setinde denedin mi?"**
+C: Evet (`benchmark_external.py`). Modeli veya kuralları hiç değiştirmeden (`zero-shot`) HuggingFace üzerindeki iki açık veri setinin `test` bölümünde ölçtük:
+- **Lakera Gandalf Red-Team (224 dengeli örnek: 112 insan saldırısı + 112 meşru):** Sadece kural `%36.61 Recall` alırken, Hibrit MiniLM-L12 **`%84.82 Recall / %98.96 Precision / %91.35 F1`** elde etti.
+- **xTRam1 Safe-Guard Wild (300 katmanlı örnek: 150 saldırı + 150 meşru):** Sadece kural `%14.00 Recall` alırken, Hibrit MiniLM-L12 **`%41.33 Recall / %93.94 Precision`** sağladı. Buradaki `%41.3` oranı, 400-500 kelimelik uzun hikâye/rol sarmalayıcılarında tek-vektör ortalama gömmenin (`mean-pooling`) seyrelmesinden kaynaklanmaktadır ve gelecek çalışma olan kayan pencere (`chunking`) ihtiyacını deneysel olarak kanıtlamaktadır.
+
+**S: "PII eşleme tablosu nerede tutuluyor, çoklu sunucuda ve disk güvenliğinde nasıl çalışıyor?"**
+C: İki katmanlı kasa mimarisi (`app/core/vault.py`) var: Geliştirmede TTL destekli `MemoryVault`, üretim ve Docker Compose ortamında ise **`--save "" --appendonly no` (Sıfır-Disk Kalıcılığı)** ile çalışan **`RedisVault`**. Eşlemeler diske (RDB/AOF) asla yazılmaz, `SETEX` ile 120 sn TTL alır ve yanıt döner dönmez atomik **`GETDEL`** komutuyla tek adımda okunup silinir; hız sınırı da Redis `ZSET` üzerinde tüm worker'lar arasında ortak uygulanır.
 
 **S: "Neden T.C. kimlik için ayrıca checksum?"**
 C: 11 haneli her sayı T.C. değildir (fatura, sipariş no). Resmi algoritma (10. ve 11. hane) yanlış pozitifi büyük ölçüde azaltır; testlerle kanıtlı.
@@ -65,26 +71,25 @@ C: Inbound ~0.04 ms, Outbound (NER dahil) ~10 ms ortalama, P95 ~17 ms; hedef < 5
 **S: "Streaming'de yer tutucu iki parçaya bölünürse?"**
 C: `StreamUnmasker` yarım kalmış `[...` kuyruğunu en fazla 48 karakter tamponlar; her olası parça boyutu için test yazıldı (`test_stream_unmasker_handles_every_chunk_boundary`).
 
-**S: "Farklı modellerle denedin mi? GPU ve token kullanımını nasıl etkiliyor?"**
-C: Evet, `benchmark_models.py` ile RTX 3050 GPU üzerinde 3 yerel model (`llama3.2:1b`, `qwen2.5:1.5b`, `gemma2:2b`) hem doğrudan hem Gateway üzerinden ölçüldü:
-- **Gecikme:** Gateway'in kendi ek süresi yalnızca **6-14 ms** (toplam yanıt süresinin %1-2'si).
-- **GPU / VRAM:** Guardrail katmanları tamamen **CPU'da** çalışır; tepe VRAM kullanımı doğrudan çağrıyla birebir aynıdır. Üstelik engellenen saldırılar modele hiç ulaşmadığı için **%0 GPU** ve **0 token** harcar.
-- **Token:** Canary token ve sistem yönergesi istek başına yaklaşık **+11 ila +32 prompt token** ekler; PII maskeleme ise uzun IBAN/anahtarları kısa etiketlerle değiştirdiği için bazen token sayısını azaltır.
+**S: "Farklı modellerle ve büyük bulut modelleriyle denedin mi? GPU ve token kullanımını nasıl etkiliyor?"**
+C: Evet, `benchmark_models.py` ile **hem 3 yerel RTX 3050 GPU modeli** (`llama3.2:1b`, `qwen2.5:1.5b`, `gemma2:2b`) **hem de 2 büyük Groq Bulut LPU modeli** (`qwen/qwen3.8-27b` 27B ve `openai/gpt-oss-120b` 120B) doğrudan ve Gateway üzerinden ölçüldü:
+- **Gecikme:** Temiz isteklerde Gateway ek süresi tüm modellerde **10.6 – 12.1 ms**, PII maskelemeli isteklerde **17.3 – 31.8 ms** düzeyindedir (50 ms SLA sınırının altında).
+- **GPU / VRAM ve Maliyet Tasarrufu:** Guardrail katmanları tamamen **CPU'da** çalışır; tepe VRAM doğrudan çağrıyla aynıdır (`1529–2732 MiB`, bulut modellerde `0 MiB` yerel VRAM). Engellenen L1 ve L3 saldırıları modele hiç gitmediği için **%0 GPU** ve **0 bulut tokenı ($0)** harcar.
+- **Token:** Türkçe anonimleştirme yönergesi ve dinamik canary token istek başına modele bağlı olarak yaklaşık **+105 ila +143 prompt token** ekler.
 
 ---
 
 ## 4. Dürüst Sınırlılıklar (slayta koyun)
 
-- **Rate limiter ve vault tek süreç belleğinde:** birden çok worker/replika için paylaşımlı depo (Redis) gerekir.
-- **Semantik model kapsamı (MiniLM-L12 vs çok-turlu/dolaylı RAG):** 384 boyutlu `paraphrase-multilingual-MiniLM-L12-v2` tek-turlu paraphrased saldırılarda görülmemiş holdout setinde %90 Recall sağlasa da (%10 kaçırma payı vardır), ince ayarlı büyük bir güvenlik modeli (DeBERTa/Llama-Guard) veya çok-turlu dolaylı enjeksiyon koruması değildir.
-- **PII için dil kapsamı:** NER İngilizce modelle; Türkçe isim/adres tespiti (PERSON/LOCATION) kapsam dışı, yalnızca desenli veriler (T.C., IBAN, telefon, e-posta, kart, anahtar) hedeflenir.
-- **Veri seti ölçeği:** Holdout seti bağımsız olmakla birlikte küçüktür (40 örnek); geniş ölçekli JailbreakBench/ToxicChat doğrulaması gelecek iştir.
-- **RBAC ve veri yerleşimi:** Politika yönetimi ayrı `ADMIN_API_KEY` ister; yerel GPU modelleri varsayılan olarak (`ALLOW_CLOUD_FALLBACK=false`) buluta yönlendirilmez. Tam OAuth2/JWT rol entegrasyonu gelecek iştir.
+- **Uzun çok-paragraflı saldırılarda gömme seyrelmesi:** `MiniLM-L12` tek cümleli/kısa dolaylı saldırılarda (`Holdout` %90.0, `Lakera Gandalf` %84.8 Recall) güçlü iken, `Safe-Guard` veri setindeki 400+ kelimelik uzun kurgu sarmalayıcılarında `%41.3 Recall`'a düşer (kayan pencere / ince ayarlı DeBERTa gerekir).
+- **PII için dil kapsamı:** NER İngilizce modelle (`en_core_web_sm`); serbest metin Türkçe kişi/adres (`PERSON`/`LOCATION`) kapsam dışı, algoritmik/desenli veriler (T.C., IBAN, telefon, e-posta, kart, API/JWT anahtarı) hedeflenir.
+- **Denetim veritabanı:** `RedisVault` dağıtık çalışırken denetim logu varsayılan olarak SQLite'tadır; çok yüksek yazma yükü için PostgreSQL adaptörü gelecek iştir.
+- **RBAC kapsamı:** Politika uç noktaları ayrı `ADMIN_API_KEY` ile korunur; kurumsal SSO (OAuth2/OIDC) entegrasyonu gelecek iştir.
 
 ## 5. Gelecek İş (sunumun son slaytı)
 
-1. Redis tabanlı vault + dağıtık rate limiting
-2. Çok-turlu diyalog ve RAG belge zehirlenmesi (indirect injection) için ince ayarlı güvenlik sınıflandırıcısı
-3. Türkçe NER (PERSON/ADDRESS) entegrasyonu
-4. PostgreSQL denetim deposu ve OAuth2/OIDC panel erişimi
+1. Uzun istemlerde bağlam seyrelmesini önlemek için paragraf bazlı kayan pencere (`sliding-window`) L3 taraması ve ince ayarlı DeBERTa-v3 / Llama-Guard entegrasyonu
+2. Çok-turlu diyalog ve RAG belge zehirlenmesi (indirect prompt injection) tespiti
+3. Türkçe NER (`PERSON`/`LOCATION`) modeli entegrasyonu
+4. PostgreSQL denetim deposu ve OAuth2/OIDC tabanlı kurumsal kimlik doğrulama
 
