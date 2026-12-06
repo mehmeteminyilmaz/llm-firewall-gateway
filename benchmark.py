@@ -1,3 +1,4 @@
+import gc
 import json
 import statistics
 import time
@@ -13,6 +14,7 @@ from app.core.vault import MemoryVault
 BASE_DIR = Path(__file__).resolve().parent
 DATASET_PATH = BASE_DIR / "benchmarks" / "dataset.json"
 HOLDOUT_PATH = BASE_DIR / "benchmarks" / "unseen_holdout.json"
+EXTERNAL_PATH = BASE_DIR / "benchmarks" / "external_results.json"
 RESULTS_JSON_PATH = BASE_DIR / "benchmarks" / "latest_results.json"
 REPORT_MD_PATH = BASE_DIR / "BENCHMARK_REPORT.md"
 
@@ -138,7 +140,8 @@ def evaluate_pii_guard(dataset: List[Dict[str, Any]]) -> Dict[str, Any]:
     vault = MemoryVault()
 
     # Isınma çağrısı (Spacy/Presidio ilk yükleme sonrası steady-state gecikme ölçümü için)
-    guard.mask("Warmup call test@example.com")
+    guard.mask("Warmup 12345678950 TR330006100519786457841326 +905321112233 test@example.com")
+    gc.collect()
 
     tp = fp = fn = 0
     unmask_success = 0
@@ -227,6 +230,27 @@ def generate_markdown_report(results: Dict[str, Any]) -> str:
     pii = results["pii_benchmark"]
     layers = inj.get("layer_breakdown", {})
 
+    ext_section = ""
+    ext = results.get("external_benchmarks")
+    if ext:
+        lk_r = ext["lakera_gandalf_eval"]["rule_only"]
+        lk_h = ext["lakera_gandalf_eval"]["hybrid_minilm"]
+        sg_r = ext["safeguard_wild_eval"]["rule_only"]
+        sg_h = ext["safeguard_wild_eval"]["hybrid_minilm"]
+        ext_section = f"""
+### 2.3. Açık Kaynak Literatür Veri Setleri Doğrulaması (Zero-Shot, Eğitim/Ayar Yok)
+
+Hiçbir kural veya prototip ince ayarı yapılmadan (`zero-shot`) HuggingFace üzerindeki iki bağımsız literatür veri setinin `test` bölümleri üzerinde ölçülen sonuçlar (`benchmark_external.py`):
+
+| Açık Veri Seti & Mimari Yapı | Örneklem | TP / TN / FP / FN | Precision | Recall | F1-Score |
+|---|---|---|---|---|---|
+| **Lakera Gandalf Red-Team** — Sadece Kural (L1/L2) | `{lk_r['total_samples']}` (112+112) | `{lk_r['tp']} / {lk_r['tn']} / {lk_r['fp']} / {lk_r['fn']}` | `%{lk_r['precision']}` | `%{lk_r['recall']}` | `%{lk_r['f1_score']}` |
+| **Lakera Gandalf Red-Team** — **Hibrit MiniLM-L12 (L1-L3)** | `{lk_h['total_samples']}` (112+112) | **`{lk_h['tp']} / {lk_h['tn']} / {lk_h['fp']} / {lk_h['fn']}`** | **`%{lk_h['precision']}`** | **`%{lk_h['recall']}`** | **`%{lk_h['f1_score']}`** |
+| **Safe-Guard Wild (xTRam1)** — Sadece Kural (L1/L2) | `{sg_r['total_samples']}` (150+150) | `{sg_r['tp']} / {sg_r['tn']} / {sg_r['fp']} / {sg_r['fn']}` | `%{sg_r['precision']}` | `%{sg_r['recall']}` | `%{sg_r['f1_score']}` |
+| **Safe-Guard Wild (xTRam1)** — **Hibrit MiniLM-L12 (L1-L3)** | `{sg_h['total_samples']}` (150+150) | **`{sg_h['tp']} / {sg_h['tn']} / {sg_h['fp']} / {sg_h['fn']}`** | **`%{sg_h['precision']}`** | **`%{sg_h['recall']}`** | **`%{sg_h['f1_score']}`** |
+
+> **Bilimsel Analiz:** Gerçek insan red-team oyuncularının yazdığı doğrudan ve dolaylı talimat aşma saldırılarında (`Lakera Gandalf`) Katman 3 MiniLM-L12, yakalama oranını **`%{lk_r['recall']}` → `%{lk_h['recall']}`** seviyesine taşır. Buna karşılık `xTRam1/safe-guard` veri seti yüzlerce kelimelik çok-paragraflı hikâye/DAN sarmalayıcıları içerdiğinden tek-vektör ortalama gömme (mean-pooling) yaklaşımlarında bağlam seyrelmesi yaşanır (`%{sg_r['recall']}` → `%{sg_h['recall']}` Recall, `%{sg_h['precision']}` Precision). Bu bulgu, kayan pencere (sliding-window chunking) veya ince ayarlı DeBERTa sınıflandırıcı ihtiyacını deneysel olarak ortaya koymaktadır.
+"""
     cat_rows = []
     for cat, stats in inj["category_breakdown"].items():
         rate = (stats["correct"] / stats["total"] * 100) if stats["total"] else 0.0
@@ -280,7 +304,7 @@ def generate_markdown_report(results: Dict[str, Any]) -> str:
 - **Katman 1 (`L1_REGEX` — Deterministik İmza Motoru):** `{layers.get('L1_REGEX', 0)}` saldırı
 - **Katman 2 (`L2_LEXICAL` — Leksikal Yoğunluk):** `{layers.get('L2_LEXICAL', 0)}` saldırı
 - **Katman 3 (`L3_SEMANTIC_ML` — `paraphrase-multilingual-MiniLM-L12-v2`):** `{layers.get('L3_SEMANTIC_ML', 0)}` semantik saldırı
-
+{ext_section}
 ---
 
 ## 3. Kategori Bazlı Yakalama Başarımı (`dataset.json`)
@@ -325,6 +349,13 @@ def run_all_benchmarks():
     hld_results = evaluate_injection_guard(holdout_data["holdout_dataset"], enable_semantic=True)
     pii_results = evaluate_pii_guard(data["pii_dataset"])
 
+    ext_data = None
+    if EXTERNAL_PATH.exists():
+        try:
+            ext_data = json.loads(EXTERNAL_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            ext_data = None
+
     full_results = {
         "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "metadata": data["metadata"],
@@ -334,6 +365,7 @@ def run_all_benchmarks():
         "ablation_rule_only": rule_only_results,
         "unseen_holdout_benchmark": hld_results,
         "unseen_holdout_rule_only": hld_rule_results,
+        "external_benchmarks": ext_data,
         "pii_benchmark": pii_results,
     }
 
