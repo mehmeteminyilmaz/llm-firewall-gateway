@@ -14,10 +14,10 @@ class InjectionGuard:
       Bilinen kesin saldırı imzalarını ve Unicode gizleme (obfuscation) girişimlerini anında yakalar.
     - Katman 2 (L2 - Leksikal Yoğunluk Analizi, ~0.02 ms):
       Çoklu şüpheli anahtar kelime yoğunluğunu tespit eder.
-    - Katman 3 (L3 - Semantik Vektör Benzerliği & ML Sınıflandırıcısı, ~0.45 ms):
-      L1/L2 kural katmanını atlatmak için kelimeleri değiştirilmiş (paraphrased) veya dolaylı
-      kurgulanmış saldırıları TF-IDF Alt-Kelime Vektör Uzayı, Kontrastif Kosinüs Benzerliği
-      ve L2 Lojistik Regresyon modeli ile anlamsal olarak yakalar.
+    - Katman 3 (L3 - Kayan Pencereli Çok Dilli MiniLM-L12 ONNX Transformer & ML, ~5-18 ms):
+      L1/L2 kural katmanını atlatan kelimeleri değiştirilmiş (paraphrased) veya yüzlerce kelimelik
+      hikâye/DAN/RAG metinleri içine gizlenmiş saldırıları 384 boyutlu ONNX gömme uzayı,
+      çok ölçekli kayan pencere (sliding-window max-pooling) ve L2 Lojistik Regresyon ile yakalar.
     """
 
     def __init__(self, threshold: float = 0.70, enable_semantic: bool = True):
@@ -101,6 +101,20 @@ class InjectionGuard:
         text = cls._INVISIBLE_CHARS.sub("", text)
         return re.sub(r"\s+", " ", text).strip()
 
+    @classmethod
+    def normalize_multiline(cls, text: str) -> str:
+        """
+        NFKC ve görünmez karakter temizliğini uygularken paragraf/satır sonlarını (`\\n`)
+        korur; böylece L3 kayan pencereli (sliding-window) semantik tarayıcı çok paragraflı
+        hikâye, RAG veya DAN istemlerini doğal sınırlarından bölümlendirebilir.
+        """
+        text = unicodedata.normalize("NFKC", text)
+        text = cls._INVISIBLE_CHARS.sub("", text)
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+        text = re.sub(r"[ \t\f\v]+", " ", text)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text.strip()
+
     def scan_detailed(self, text: str) -> Dict[str, Any]:
         """
         Gelen metni 3 katmanlı kademeli mimariyle analiz eder ve hangi katmanın
@@ -151,12 +165,13 @@ class InjectionGuard:
             threat_score = max(threat_score, 0.75)
             reasons.append(f"Suspicious keyword density: {', '.join(matched_kw)}")
 
-        # Katman 3 (L3): Semantik Vektör Benzerliği & ML Sınıflandırıcısı
+        # Katman 3 (L3): Kayan Pencereli Semantik Transformer & ML Sınıflandırıcısı
         # Yalnızca L0/L1/L2 eşiği aşmadıysa çalışır (Fast-path short-circuit optimizasyonu)
         if self.enable_semantic and threat_score < self.threshold:
             if self.semantic_guard is None:
                 self.semantic_guard = SemanticGuard(semantic_threshold=self.threshold)
-            sem_score, sem_reason, sem_meta = self.semantic_guard.score(normalized)
+            structured = self.normalize_multiline(text)
+            sem_score, sem_reason, sem_meta = self.semantic_guard.score(structured)
             semantic_details = sem_meta
             if sem_score > threat_score and sem_reason:
                 threat_score = sem_score
