@@ -170,8 +170,12 @@ class InjectionGuard:
         if self.enable_semantic and threat_score < self.threshold:
             if self.semantic_guard is None:
                 self.semantic_guard = SemanticGuard(semantic_threshold=self.threshold)
+            self.semantic_guard.semantic_threshold = self.threshold
             structured = self.normalize_multiline(text)
-            sem_score, sem_reason, sem_meta = self.semantic_guard.score(structured)
+            sem_score, sem_reason, sem_meta = self.semantic_guard.score(
+                structured,
+                threshold=self.threshold,
+            )
             semantic_details = sem_meta
             if sem_score > threat_score and sem_reason:
                 threat_score = sem_score

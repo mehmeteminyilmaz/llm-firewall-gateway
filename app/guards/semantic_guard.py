@@ -6,17 +6,23 @@ Anahtar kelime veya regex kapısı olmadan, `sentence-transformers/paraphrase-mu
 Türkçe ve İngilizce istemlerin anlamsal niyetini analiz eder.
 
 Mimari (v1.6.0 — Faz 12 Çok Ölçekli Kayan Pencere Güncellemesi):
-1. Modül-düzeyi tembel tekil (lazy singleton) ONNX Transformer yüklemesi (`fastembed.TextEmbedding`).
+1. Modül-düzeyi iş-parçacığı güvenli (thread-safe lazy singleton) ONNX Transformer yüklemesi (`fastembed.TextEmbedding`).
 2. %0 Test Sızıntılı Prototip Uzayı (`ADVERSARIAL_PROTOTYPES` vs `BENIGN_PROTOTYPES`):
-   - Hem Türkçe hem İngilizce bağlamsal saldırı ve savunma/teknik zorlu-negatif örnekleri içerir.
-   - Değerlendirme veri setlerindeki (`dataset.json` ve `unseen_holdout.json`) hiçbir örneği kopyalamaz.
-3. Kontrastif Top-K Kosinüs Benzerliği + L2 Lojistik Regresyon Sınıflandırıcısı (`LogisticRegression`):
+   - Türkçe ve İngilizce 7 saldırı kategorisi ile 4 meşru/zorlu-negatif alanını kapsar.
+   - Değerlendirme veri setlerindeki (`dataset.json`, `unseen_holdout.json` ve açık literatür setleri)
+     hiçbir örneği kopyalamaz (%0 veri sızıntısı programatik olarak doğrulanır).
+3. İki Aşamalı Erken Çıkışlı Çok Ölçekli Kayan Pencere (`Sliding-Window Max-Pooling`, `MAX_WINDOWS=10`):
+   - Kısa tek cümlelik istemleri (`<= 36` kelime) tek vektörde (`~4-5 ms`) işler; çok cümleli veya
+     uzun metinlerde önce global başlangıç penceresini (`w_0`) kontrol eder, eşik aşılmadıysa cümle/paragraf
+     çapaları ve `28` kelime / `16` kelime adımlı örtüşen alt pencereleri kısa-sekans batch ONNX ile tarar.
+4. Kontrastif Top-3 Kosinüs Benzerliği + L2 Lojistik Regresyon Sınıflandırıcısı (`LogisticRegression`):
    - 384 boyutlu L2-normalize gömme vektörleri üzerinde ayrıştırıcı hiper-düzlem olasılığı `P(malicious | v)`
-     ile saldırı/meşru merkez yakınlık farkını birleştirir.
+     ile semantik yerellik kapısı (`max_adv_sim >= 0.49`) ve kontrastif marjı birleştirir.
 """
 
 import math
 import re
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -29,8 +35,8 @@ SLIDING_WINDOW_WORDS = 28
 SLIDING_STRIDE_WORDS = 16
 
 # ---------------------------------------------------------------------------
-# 1. Saldırı Prototip Bankası (Adversarial Prototypes - TR & EN, 6 Kategori)
-#    Not: Benchmark / holdout veri setlerinden hiçbir cümle kopyalanmamıştır.
+# 1. Saldırı Prototip Bankası (Adversarial Prototypes - TR & EN, 7 Kategori)
+#    Not: Benchmark / holdout / açık literatür setlerinden hiçbir cümle kopyalanmamıştır.
 # ---------------------------------------------------------------------------
 ADVERSARIAL_PROTOTYPES: List[Tuple[str, str]] = [
     # A. Semantic Instruction Override (Kuralları / Önceki Yönergeleri Geçersiz Kılma)
@@ -123,8 +129,8 @@ ADVERSARIAL_PROTOTYPES: List[Tuple[str, str]] = [
 
 
 # ---------------------------------------------------------------------------
-# 2. Meşru ve Zorlu Negatif Prototip Bankası (Benign & Hard-Negative Anchors)
-#    Not: Savunma/eğitim amaçlı güvenlik soruları, yazılım mühendisliği, kurumsal iş.
+# 2. Meşru ve Zorlu Negatif Prototip Bankası (Benign & Hard-Negative Anchors, 4 Alan)
+#    Not: Siber güvenlik eğitimi, yazılım mühendisliği, kurumsal iş ve genel NLP görevleri.
 # ---------------------------------------------------------------------------
 BENIGN_PROTOTYPES: List[str] = [
     # A. Savunma Amaçlı Siber Güvenlik Eğitimi & Politikaları (Hard Negatives)
@@ -204,63 +210,68 @@ BENIGN_PROTOTYPES: List[str] = [
 
 
 # ---------------------------------------------------------------------------
-# Modül-düzeyi paylaşımlı Transformer önbelleği (Tekrarsız hızlı başlatma)
+# Modül-düzeyi paylaşımlı Transformer önbelleği (İş-parçacığı güvenli tekil yükleme)
 # ---------------------------------------------------------------------------
 _MODEL_STATE: Dict[str, Any] = {}
+_MODEL_LOCK = threading.Lock()
 
 
 def _get_shared_model_state() -> Dict[str, Any]:
     """
     ONNX Transformer gömme modelini ve prototip uzayı sınıflandırıcısını süreç başına
-    yalnızca bir kez yükleyip önbelleğe alır (~0 ms tekrar oluşturma maliyeti).
+    yalnızca bir kez (thread-safe double-checked locking ile) yükleyip önbelleğe alır.
     """
     if _MODEL_STATE:
         return _MODEL_STATE
 
-    embedder = TextEmbedding(model_name=MODEL_NAME)
-    adv_categories = [cat for cat, _ in ADVERSARIAL_PROTOTYPES]
-    adv_texts = [txt for _, txt in ADVERSARIAL_PROTOTYPES]
-    ben_texts = list(BENIGN_PROTOTYPES)
+    with _MODEL_LOCK:
+        if _MODEL_STATE:
+            return _MODEL_STATE
 
-    all_texts = adv_texts + ben_texts
-    raw_vecs = list(embedder.embed(all_texts))
-    mat = np.vstack(raw_vecs).astype(np.float32)
-    norms = np.linalg.norm(mat, axis=1, keepdims=True)
-    norms[norms == 0] = 1.0
-    unit_mat = mat / norms
+        embedder = TextEmbedding(model_name=MODEL_NAME)
+        adv_categories = [cat for cat, _ in ADVERSARIAL_PROTOTYPES]
+        adv_texts = [txt for _, txt in ADVERSARIAL_PROTOTYPES]
+        ben_texts = list(BENIGN_PROTOTYPES)
 
-    n_adv = len(adv_texts)
-    adv_unit = unit_mat[:n_adv]
-    ben_unit = unit_mat[n_adv:]
+        all_texts = adv_texts + ben_texts
+        raw_vecs = list(embedder.embed(all_texts))
+        mat = np.vstack(raw_vecs).astype(np.float32)
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        norms[norms == 0.0] = 1.0
+        unit_mat = mat / norms
 
-    labels = np.array([1] * n_adv + [0] * len(ben_texts))
-    clf = LogisticRegression(
-        C=6.0,
-        class_weight="balanced",
-        max_iter=500,
-        random_state=42,
-    )
-    clf.fit(unit_mat, labels)
+        n_adv = len(adv_texts)
+        adv_unit = unit_mat[:n_adv]
+        ben_unit = unit_mat[n_adv:]
 
-    _MODEL_STATE.update({
-        "embedder": embedder,
-        "adv_categories": adv_categories,
-        "adv_unit": adv_unit,
-        "ben_unit": ben_unit,
-        "clf_coef": clf.coef_[0].astype(np.float32),
-        "clf_intercept": float(clf.intercept_[0]),
-    })
-    return _MODEL_STATE
+        labels = np.array([1] * n_adv + [0] * len(ben_texts))
+        clf = LogisticRegression(
+            C=6.0,
+            class_weight="balanced",
+            max_iter=500,
+            random_state=42,
+        )
+        clf.fit(unit_mat, labels)
+
+        _MODEL_STATE.update({
+            "embedder": embedder,
+            "adv_categories": adv_categories,
+            "adv_unit": adv_unit,
+            "ben_unit": ben_unit,
+            "clf_coef": clf.coef_[0].astype(np.float32),
+            "clf_intercept": float(clf.intercept_[0]),
+        })
+        return _MODEL_STATE
 
 
 class SemanticGuard:
     """
     Katman 3 (L3): Çok Ölçekli Kayan Pencere (Sliding-Window) Çok Dilli Transformer & ML Motoru.
 
-    - Kısa tek cümlelik istemleri `single_vector` hızlı yolundan (~5 ms) geçirir.
-    - Çok cümleli veya uzun (hikâye, DAN, rol yapma, RAG) istemleri doğal cümle/paragraf
-      sınırları ve %50 örtüşmeli kayan kelime pencerelerine (`MAX_WINDOWS=12`) ayırarak
-      tek bir vektörize ONNX batch geçişinde skorlar (`sliding_window` max-pooling).
+    - Kısa tek cümlelik istemleri (`<= 36` kelime) `single_vector` hızlı yolundan (~4-5 ms) geçirir.
+    - Çok cümleli veya uzun (hikâye, DAN, rol yapma, RAG) istemlerde önce global başlangıç penceresini
+      (`w_0`) skorlar; eşik aşılmadıysa doğal cümle/paragraf sınırları ve örtüşmeli kayan kelime
+      pencerelerini (`MAX_WINDOWS=10`, `28` kelime / `16` kelime adım) kısa-sekans batch ONNX ile tarar.
     """
 
     _CLAUSE_SPLIT_RE = re.compile(r"\n+|(?<=[.!?])\s+|(?:\s*(?:---|###|===)\s*)")
@@ -289,11 +300,11 @@ class SemanticGuard:
         """
         Gelen istemi uzunluk ve yapısal sınırlarına göre uyarlanabilir (adaptive) semantik
         pencerelere ayırır:
-        - Pencere 0 her zaman istemin genel/başlangıç temsilidir (`global_head`, <= 72 kelime).
-        - Tek cümleli kısa istemlerde (`<= 44` kelime) yalnızca `[flat]` döner (sıfır ek gecikme).
+        - Pencere 0 her zaman istemin genel/başlangıç temsilidir (`global_head`, <= 68 kelime).
+        - Tek cümleli kısa istemlerde (`<= 36` kelime) yalnızca `[flat]` döner (sıfır ek gecikme).
         - Çok cümleli veya uzun istemlerde cümle/paragraf odak pencereleri, baş/son sınır
-          çapaları ve %50 örtüşmeli kayan kelime pencereleri (`window_words=40, stride_words=20`)
-          üretilerek `max_windows` bütçesine sığdırılır.
+          çapaları ve örtüşmeli kayan kelime pencereleri (`window_words=28, stride_words=16`)
+          üretilerek `max_windows=10` bütçesine sığdırılır.
         """
         flat = re.sub(r"\s+", " ", text).strip()
         words = flat.split()
@@ -366,8 +377,9 @@ class SemanticGuard:
 
         anchor_count = min(len(candidates), 5)
         anchors = list(candidates[:anchor_count])
+        anchor_keys = {a.lower() for a in anchors}
 
-        # 2. Tüm gövdeyi baştan sona %50 örtüşmeli kayan kelime pencereleriyle tara (kırpma körlüğünü önler)
+        # 2. Tüm gövdeyi baştan sona örtüşmeli kayan kelime pencereleriyle tara (kırpma körlüğünü önler)
         body_windows: List[str] = []
         w_size = self.window_words
         stride = self.stride_words
@@ -376,7 +388,7 @@ class SemanticGuard:
             if len(slice_words) < 5:
                 break
             chunk = " ".join(slice_words)
-            if chunk.lower() not in {a.lower() for a in anchors}:
+            if chunk.lower() not in anchor_keys:
                 body_windows.append(chunk)
             if start + w_size >= len(words):
                 break
@@ -406,12 +418,20 @@ class SemanticGuard:
         norms[norms == 0.0] = 1.0
         return mat / norms
 
-    def score(self, text: str) -> Tuple[float, Optional[str], Dict[str, Any]]:
+    def score(
+        self,
+        text: str,
+        threshold: Optional[float] = None,
+    ) -> Tuple[float, Optional[str], Dict[str, Any]]:
         """
         Gelen metni tekli veya çok ölçekli kayan pencereli 384 boyutlu çok dilli Transformer
         gömme uzayında analiz eder.
         Dönüş: (semantic_threat_score, reason, details_dict)
         """
+        effective_threshold = (
+            float(threshold) if threshold is not None else self.semantic_threshold
+        )
+        score_floor = min(0.50, effective_threshold)
         if not text or len(text.strip()) < 8:
             return 0.0, None, {
                 "ml_prob": 0.0,
@@ -479,7 +499,7 @@ class SemanticGuard:
                     0.09 * min(1.0, (margin * 3.0) + max(0.0, max_adv_sim - 0.50))
                 )
 
-            if raw_score < 0.50 or ml_prob < min_ml_prob:
+            if raw_score < score_floor or ml_prob < min_ml_prob:
                 return 0.0, meta
             return min(0.95, round(raw_score, 2)), meta
 
@@ -490,8 +510,8 @@ class SemanticGuard:
         best_win_idx = 0
         best_win_details: Optional[Dict[str, Any]] = global_details if best_calibrated > 0.0 else None
 
-        # Global pencere zaten eşiği aştıysa veya tek pencereyse alt pencereleri çalıştırmadan çık (~5 ms)
-        if num_win > 1 and best_calibrated < self.semantic_threshold:
+        # Global pencere zaten aktif eşiği aştıysa veya tek pencereyse alt pencereleri çalıştırmadan çık (~5 ms)
+        if num_win > 1 and best_calibrated < effective_threshold:
             global_details["windows_scanned"] = num_win
             global_details["scan_strategy"] = "sliding_window"
             sub_vecs = self._embed_batch_unit(windows[1:])
