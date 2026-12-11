@@ -510,7 +510,7 @@ st.markdown(
     <h1>{title_txt}</h1>
   </div>
   <div class="stamp">
-    <span class="live {dot}"></span><b>{state}</b> · sürüm {health.get('version', '1.5.0')}<br>
+    <span class="live {dot}"></span><b>{state}</b> · sürüm {health.get('version', '1.6.0')}<br>
     {now_txt}
   </div>
 </div>
@@ -936,50 +936,38 @@ with tab_bench:
                 except Exception:
                     ext_b = None
             if ext_b:
-                section("Açık kaynak literatür doğrulaması · Lakera Gandalf & Safe-Guard (zero-shot)")
+                section("Açık kaynak literatür doğrulaması & kayan pencere ablasyonu · Lakera & Safe-Guard")
                 lk_r = ext_b["lakera_gandalf_eval"]["rule_only"]
+                lk_s = ext_b["lakera_gandalf_eval"].get("single_vector_minilm")
                 lk_h = ext_b["lakera_gandalf_eval"]["hybrid_minilm"]
                 sg_r = ext_b["safeguard_wild_eval"]["rule_only"]
+                sg_s = ext_b["safeguard_wild_eval"].get("single_vector_minilm")
                 sg_h = ext_b["safeguard_wild_eval"]["hybrid_minilm"]
-                ext_rows = [
-                    {
-                        "Açık Veri Seti & Mimari": "Lakera Gandalf Red-Team (224 Örnek) · Sadece Kural (L1/L2)",
-                        "TP / TN / FP / FN": f"{lk_r['tp']} / {lk_r['tn']} / {lk_r['fp']} / {lk_r['fn']}",
-                        "Precision (%)": f"%{lk_r['precision']:.1f}",
-                        "Recall (%)": f"%{lk_r['recall']:.1f}",
-                        "F1-Skoru (%)": f"%{lk_r['f1_score']:.1f}",
-                        "P95 Gecikme": f"{lk_r['p95_latency_ms']:.2f} ms",
-                    },
-                    {
-                        "Açık Veri Seti & Mimari": "Lakera Gandalf Red-Team (224 Örnek) · Hibrit MiniLM-L12 (L1-L3)",
-                        "TP / TN / FP / FN": f"{lk_h['tp']} / {lk_h['tn']} / {lk_h['fp']} / {lk_h['fn']}",
-                        "Precision (%)": f"%{lk_h['precision']:.1f}",
-                        "Recall (%)": f"%{lk_h['recall']:.1f}",
-                        "F1-Skoru (%)": f"%{lk_h['f1_score']:.1f}",
-                        "P95 Gecikme": f"{lk_h['p95_latency_ms']:.2f} ms",
-                    },
-                    {
-                        "Açık Veri Seti & Mimari": "xTRam1 Safe-Guard Wild (300 Örnek) · Sadece Kural (L1/L2)",
-                        "TP / TN / FP / FN": f"{sg_r['tp']} / {sg_r['tn']} / {sg_r['fp']} / {sg_r['fn']}",
-                        "Precision (%)": f"%{sg_r['precision']:.1f}",
-                        "Recall (%)": f"%{sg_r['recall']:.1f}",
-                        "F1-Skoru (%)": f"%{sg_r['f1_score']:.1f}",
-                        "P95 Gecikme": f"{sg_r['p95_latency_ms']:.2f} ms",
-                    },
-                    {
-                        "Açık Veri Seti & Mimari": "xTRam1 Safe-Guard Wild (300 Örnek) · Hibrit MiniLM-L12 (L1-L3)",
-                        "TP / TN / FP / FN": f"{sg_h['tp']} / {sg_h['tn']} / {sg_h['fp']} / {sg_h['fn']}",
-                        "Precision (%)": f"%{sg_h['precision']:.1f}",
-                        "Recall (%)": f"%{sg_h['recall']:.1f}",
-                        "F1-Skoru (%)": f"%{sg_h['f1_score']:.1f}",
-                        "P95 Gecikme": f"{sg_h['p95_latency_ms']:.2f} ms",
-                    },
-                ]
+
+                def _mk_ext_row(label: str, d: dict) -> dict:
+                    return {
+                        "Açık Veri Seti & Mimari": label,
+                        "TP / TN / FP / FN": f"{d['tp']} / {d['tn']} / {d['fp']} / {d['fn']}",
+                        "Precision (%)": f"%{d['precision']:.1f}",
+                        "Recall (%)": f"%{d['recall']:.1f}",
+                        "F1-Skoru (%)": f"%{d['f1_score']:.1f}",
+                        "Ort. / P95 Gecikme": f"{d['avg_latency_ms']:.1f} / {d['p95_latency_ms']:.1f} ms",
+                    }
+
+                ext_rows = [_mk_ext_row("Lakera Gandalf Red-Team (224 Örnek) · Sadece Kural (L1/L2)", lk_r)]
+                if lk_s:
+                    ext_rows.append(_mk_ext_row("Lakera Gandalf Red-Team (224 Örnek) · Tek Vektör MiniLM (K=1)", lk_s))
+                ext_rows.append(_mk_ext_row("Lakera Gandalf Red-Team (224 Örnek) · Kayan Pencere MiniLM (K<=10)", lk_h))
+                ext_rows.append(_mk_ext_row("xTRam1 Safe-Guard Wild (300 Örnek) · Sadece Kural (L1/L2)", sg_r))
+                if sg_s:
+                    ext_rows.append(_mk_ext_row("xTRam1 Safe-Guard Wild (300 Örnek) · Tek Vektör MiniLM (K=1)", sg_s))
+                ext_rows.append(_mk_ext_row("xTRam1 Safe-Guard Wild (300 Örnek) · Kayan Pencere MiniLM (K<=10)", sg_h))
+
                 st.dataframe(pd.DataFrame(ext_rows), use_container_width=True, hide_index=True)
                 st.markdown(
-                    '<div class="hint">Hiçbir ince ayar yapılmadan (zero-shot) HuggingFace açık veri setlerinin <code>test</code> bölümlerinde ölçülmüştür. '
-                    'Lakera Gandalf doğrudan/dolaylı insan red-team saldırılarında %84.8 Recall elde edilirken, Safe-Guard\'daki çok-paragraflı '
-                    'uzun hikâye/DAN sarmalayıcılarında tek-vektör ortalama gömme (mean-pooling) seyrelmesi nedeniyle Recall %41.3\'tür.</div>',
+                    '<div class="hint">%0 eğitim/test veri sızıntısı doğrulanmış olarak HuggingFace açık veri setlerinin <code>test</code> bölümlerinde ölçülmüştür. '
+                    f'Faz 12 çok ölçekli kayan pencere (<code>K&lt;=10</code>, iki aşamalı erken çıkış) mimarisi, Safe-Guard uzun hikâye/DAN sarmalayıcılarında '
+                    f'F1 skorunu <b>%{sg_h["f1_score"]:.1f}</b> (<b>%{sg_h["precision"]:.1f} Precision, FP=0</b> · <b>%{sg_h["recall"]:.1f} Recall</b>) seviyesine taşımıştır.</div>',
                     unsafe_allow_html=True,
                 )
 

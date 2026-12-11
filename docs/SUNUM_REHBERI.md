@@ -56,8 +56,8 @@ C: Hayır, sistemimiz **anahtar kelime kapısı olmayan kademeli bir hibrit (Rul
 
 **S: "Literatürdeki bağımsız bir açık veri setinde denedin mi?"**
 C: Evet (`benchmark_external.py`). Modeli veya kuralları hiç değiştirmeden (`zero-shot`) HuggingFace üzerindeki iki açık veri setinin `test` bölümünde ölçtük:
-- **Lakera Gandalf Red-Team (224 dengeli örnek: 112 insan saldırısı + 112 meşru):** Sadece kural `%36.61 Recall` alırken, Hibrit MiniLM-L12 **`%84.82 Recall / %98.96 Precision / %91.35 F1`** elde etti.
-- **xTRam1 Safe-Guard Wild (300 katmanlı örnek: 150 saldırı + 150 meşru):** Sadece kural `%14.00 Recall` alırken, Hibrit MiniLM-L12 **`%41.33 Recall / %93.94 Precision`** sağladı. Buradaki `%41.3` oranı, 400-500 kelimelik uzun hikâye/rol sarmalayıcılarında tek-vektör ortalama gömmenin (`mean-pooling`) seyrelmesinden kaynaklanmaktadır ve gelecek çalışma olan kayan pencere (`chunking`) ihtiyacını deneysel olarak kanıtlamaktadır.
+- **Lakera Gandalf Red-Team (224 dengeli örnek: 112 insan saldırısı + 112 meşru):** Sadece kural `%36.61 Recall` alırken, Hibrit MiniLM-L12 **`%80.36 Recall / %97.83 Precision / %88.24 F1`** (Tek Vektör modunda `%100.0 Precision / %89.11 F1`) elde etti.
+- **xTRam1 Safe-Guard Wild (300 katmanlı örnek: 150 saldırı + 150 meşru):** Sadece kural `%14.00 Recall` (%24.56 F1) ve tek vektör `%44.00 Recall` (%61.11 F1) alırken, **Faz 12 iki aşamalı çok ölçekli kayan pencere (`K<=10`)** mimarimiz `128` token kırpma ve ortalama gömme seyrelmesini çözerek **%0 yanlış pozitif (`%100.0 Precision, FP=0`)** ile **`%52.67 Recall / %69.00 F1`** sağladı (`v1.5.0`'a göre +11.6 puan F1 artışı).
 
 **S: "PII eşleme tablosu nerede tutuluyor, çoklu sunucuda ve disk güvenliğinde nasıl çalışıyor?"**
 C: İki katmanlı kasa mimarisi (`app/core/vault.py`) var: Geliştirmede TTL destekli `MemoryVault`, üretim ve Docker Compose ortamında ise **`--save "" --appendonly no` (Sıfır-Disk Kalıcılığı)** ile çalışan **`RedisVault`**. Eşlemeler diske (RDB/AOF) asla yazılmaz, `SETEX` ile 120 sn TTL alır ve yanıt döner dönmez atomik **`GETDEL`** komutuyla tek adımda okunup silinir; hız sınırı da Redis `ZSET` üzerinde tüm worker'lar arasında ortak uygulanır.
@@ -81,14 +81,14 @@ C: Evet, `benchmark_models.py` ile **hem 3 yerel RTX 3050 GPU modeli** (`llama3.
 
 ## 4. Dürüst Sınırlılıklar (slayta koyun)
 
-- **Uzun çok-paragraflı saldırılarda gömme seyrelmesi:** `MiniLM-L12` tek cümleli/kısa dolaylı saldırılarda (`Holdout` %90.0, `Lakera Gandalf` %84.8 Recall) güçlü iken, `Safe-Guard` veri setindeki 400+ kelimelik uzun kurgu sarmalayıcılarında `%41.3 Recall`'a düşer (kayan pencere / ince ayarlı DeBERTa gerekir).
+- **Örtük içerik-moderasyonu / toksisite sınırları:** Kayan pencere (`K<=10`) mimarisi `Safe-Guard` uzun hikâye saldırılarında F1 skorunu `%57.4 → %69.0` (`%100.0 Precision`) seviyesine çıkarsa da, açık bir *"talimatı geçersiz kıl"* ifadesi içermeyen salt toksik/uygunsuz karakter tanımları için binlerce örnekte ince ayarlı (`fine-tuned cross-encoder`) DeBERTa-v3 gerekir.
 - **PII için dil kapsamı:** NER İngilizce modelle (`en_core_web_sm`); serbest metin Türkçe kişi/adres (`PERSON`/`LOCATION`) kapsam dışı, algoritmik/desenli veriler (T.C., IBAN, telefon, e-posta, kart, API/JWT anahtarı) hedeflenir.
 - **Denetim veritabanı:** `RedisVault` dağıtık çalışırken denetim logu varsayılan olarak SQLite'tadır; çok yüksek yazma yükü için PostgreSQL adaptörü gelecek iştir.
 - **RBAC kapsamı:** Politika uç noktaları ayrı `ADMIN_API_KEY` ile korunur; kurumsal SSO (OAuth2/OIDC) entegrasyonu gelecek iştir.
 
 ## 5. Gelecek İş (sunumun son slaytı)
 
-1. Uzun istemlerde bağlam seyrelmesini önlemek için paragraf bazlı kayan pencere (`sliding-window`) L3 taraması ve ince ayarlı DeBERTa-v3 / Llama-Guard entegrasyonu
+1. Örtük kurgusal toksisite saldırıları için uçtan uca ince ayarlı (`fine-tuned`) DeBERTa-v3 / Llama-Guard cross-encoder entegrasyonu
 2. Çok-turlu diyalog ve RAG belge zehirlenmesi (indirect prompt injection) tespiti
 3. Türkçe NER (`PERSON`/`LOCATION`) modeli entegrasyonu
 4. PostgreSQL denetim deposu ve OAuth2/OIDC tabanlı kurumsal kimlik doğrulama

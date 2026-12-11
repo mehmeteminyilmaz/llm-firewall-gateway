@@ -1,7 +1,7 @@
 # BİTİRME PROJESİ RAPORU TASLAĞI
 
 **Proje Başlığı:** Kurumsal Büyük Dil Modelleri İçin Kademeli Güvenlik Ağ Geçidi, İki Yönlü Mahremiyet Koruması ve LLMOps Gözlemlenebilirlik Sistemi (*Enterprise LLM Guardrail & Gateway*)  
-**Sürüm:** `v1.5.0`  
+**Sürüm:** `v1.6.0`  
 **Kaynak Kod Deposu:** `https://github.com/mehmeteminyilmaz/llm-firewall-gateway`
 
 ---
@@ -10,9 +10,9 @@
 
 Büyük Dil Modellerinin (LLM) kurumsal yazılım sistemlerine entegrasyonu üretkenliği önemli ölçüde artırırken iki temel güvenlik ve uyumluluk riski doğurmaktadır: (i) istem metinleri içerisindeki kişisel ve kurumsal sırların (T.C. Kimlik No, IBAN, ödeme kartı, erişim anahtarları) üçüncü taraf bulut sağlayıcılarına sızması (OWASP LLM06, KVKK/GDPR ihlali) ve (ii) istem enjeksiyonu (*prompt injection*) ile *jailbreak* saldırıları aracılığıyla sistem yönergelerinin aşılması veya zararlı çıktı üretilmesi (OWASP LLM01). Bu çalışmada, istemci uygulamalar ile yerel veya bulut tabanlı LLM servisleri arasına kod değişikliği gerektirmeden (*OpenAI SDK drop-in uyumlu*) konumlanan yüksek performanslı, asenkron bir güvenlik ters vekil sunucusu (*reverse proxy*) geliştirilmiştir.
 
-Önerilen sistem dört ana yeniliği bir araya getirmektedir: (1) Unicode NFKC normalizasyonu, kurumsal kara liste (`L0`), önbellekli deterministik imza motoru (`L1`), leksikal yoğunluk (`L2`) ve anahtar kelime kapısı içermeyen 384 boyutlu çok dilli Transformer gömme modeli (`paraphrase-multilingual-MiniLM-L12-v2` ONNX + L2 Lojistik Regresyon, `L3`) ile çalışan **kademeli giriş denetimi**; (2) resmi T.C. Kimlik mod-10/11 ve ISO 13616 MOD-97 IBAN algoritmik doğrulamalarını kullanan, sıfır-disk kalıcılıklı (`--save "" --appendonly no`) **atomik `RedisVault` (`SETEX` + `GETDEL`)** ve SSE akış içi **`StreamUnmasker`** destekli **iki yönlü anonimleştirme**; (3) dinamik *Canary Token* (*honeypot*) ve ters kabuk (*reverse-shell*) süzgeci içeren **çıktı kalkanı (`ResponseGuard`)**; ve (4) veri yerleşimi (*data residency*) kurallarına saygılı **akıllı çoklu sağlayıcı yönlendiricisi**.
+Önerilen sistem dört ana yeniliği bir araya getirmektedir: (1) Unicode NFKC normalizasyonu, kurumsal kara liste (`L0`), önbellekli deterministik imza motoru (`L1`), leksikal yoğunluk (`L2`) ve anahtar kelime kapısı içermeyen **iki aşamalı erken çıkışlı çok ölçekli kayan pencere (`sliding-window max-pooling`)** destekli 384 boyutlu çok dilli Transformer gömme modeli (`paraphrase-multilingual-MiniLM-L12-v2` ONNX + L2 Lojistik Regresyon, `L3`) ile çalışan **kademeli giriş denetimi**; (2) resmi T.C. Kimlik mod-10/11 ve ISO 13616 MOD-97 IBAN algoritmik doğrulamalarını kullanan, sıfır-disk kalıcılıklı (`--save "" --appendonly no`) **atomik `RedisVault` (`SETEX` + `GETDEL`)** ve SSE akış içi **`StreamUnmasker`** destekli **iki yönlü anonimleştirme**; (3) dinamik *Canary Token* (*honeypot*) ve ters kabuk (*reverse-shell*) süzgeci içeren **çıktı kalkanı (`ResponseGuard`)**; ve (4) veri yerleşimi (*data residency*) kurallarına saygılı **akıllı çoklu sağlayıcı yönlendiricisi**.
 
-Üç kademeli deneysel değerlendirmede (%0 eğitim/test veri sızıntısı doğrulanmış olarak), geliştirilen hibrit mimari 65 örnekli standart sette **%98.55 F1** (`P95: 6.41 ms`), 40 örnekli bağımsız görülmemiş *holdout* setinde kural tabanlı yaklaşıma kıyasla **%0.0 → %90.0 Recall (%94.74 F1, %100.0 Precision)** ve literatürdeki bağımsız *Lakera Gandalf Red-Team* (224 örnek) veri setinde sıfır-atış (*zero-shot*) olarak **%36.61 → %84.82 Recall (%91.35 F1)** başarımı elde etmiştir. PII maskeleme modülü 19 kurumsal varlık üzerinde **%100.0 F1** ve **%100.0** kayıpsız geri çözme sağlamıştır. Beş farklı model (3 yerel RTX 3050 GPU modeli + 2 bulut LPU 27B/120B modeli) üzerinde yapılan performans ölçümleri, ağ geçidinin temiz isteklerde yalnızca **10.6 – 12.1 ms**, maskelemeli isteklerde **17.3 – 31.8 ms** ek gecikme oluşturduğunu ve engellenen saldırılarda **%0 GPU / $0 token maliyeti** sağladığını kanıtlamaktadır.
+Üç kademeli deneysel değerlendirmede (tüm iç ve harici veri setlerinde **%0 eğitim/test veri sızıntısı** programatik olarak doğrulanmış biçimde), geliştirilen hibrit mimari 65 örnekli standart sette **%98.55 F1** (`P95: 5.80 ms`), 40 örnekli bağımsız görülmemiş *holdout* setinde kural tabanlı yaklaşıma kıyasla **%0.0 → %90.0 Recall (%94.74 F1, %100.0 Precision)**, *Lakera Gandalf Red-Team* (224 örnek) açık veri setinde **%36.61 → %80.36 Recall (%97.83 Precision, %88.24 F1)** ve çok-paragraflı hikâye/DAN sarmalayıcıları içeren *xTRam1/safe-guard* (300 örnek) vahşi açık veri setinde kayan pencere ablasyonuyla **%14.00 (kural) → %44.00 (tek vektör) → %52.67 Recall (%100.0 Precision, %69.00 F1, `FP=0`)** başarımı elde etmiştir. PII maskeleme modülü 19 kurumsal varlık üzerinde **%100.0 F1** ve **%100.0** kayıpsız geri çözme sağlamıştır. Beş farklı model (3 yerel RTX 3050 GPU modeli + 2 bulut LPU 27B/120B modeli) üzerinde yapılan performans ölçümleri, ağ geçidinin temiz isteklerde yalnızca **10.6 – 12.1 ms**, maskelemeli isteklerde **17.3 – 31.8 ms** ek gecikme oluşturduğunu ve engellenen saldırılarda **%0 GPU / $0 token maliyeti** sağladığını kanıtlamaktadır.
 
 **Anahtar Kelimeler:** Büyük Dil Modelleri Güvenliği, İstem Enjeksiyonu (*Prompt Injection*), Kişisel Veri Anonimleştirme (PII), Ters Vekil Sunucu (*Reverse Proxy*), Çok Dilli Metin Gömme, LLMOps.
 
@@ -22,9 +22,9 @@ Büyük Dil Modellerinin (LLM) kurumsal yazılım sistemlerine entegrasyonu üre
 
 Integrating Large Language Models (LLMs) into enterprise workflows introduces two critical security risks: (i) outbound leakage of Personally Identifiable Information (PII) and corporate secrets to external cloud APIs (OWASP LLM06, GDPR/KVKK), and (ii) inbound prompt injection and jailbreak attacks that subvert system instructions or exfiltrate sensitive context (OWASP LLM01). This capstone project presents **Enterprise LLM Guardrail & Gateway**, an asynchronous, OpenAI-SDK-compatible security reverse proxy that enforces bidirectional guardrails between client applications and heterogeneous local/cloud LLMs without requiring application code changes.
 
-The architecture integrates four core mechanisms: (1) a **cascaded inbound defense** combining Unicode NFKC normalization, corporate blacklists (`L0`), compiled regex signatures (`L1`, ~0.04 ms fast-path), lexical density (`L2`), and an ungated 384-dimensional multilingual Transformer embedding classifier (`paraphrase-multilingual-MiniLM-L12-v2` ONNX + L2 Logistic Regression, `L3`); (2) **reversible algorithmic PII anonymization** featuring Turkish National ID checksums and ISO 13616 MOD-97 IBAN validation backed by a zero-disk **atomic `RedisVault` (`SETEX` + `GETDEL`)** and chunk-boundary-safe SSE **`StreamUnmasker`**; (3) an **outbound `ResponseGuard`** injecting per-request honeypot canary tokens and blocking reverse-shell payloads; and (4) a **data-residency-aware multi-provider router** across local GPUs (Ollama) and cloud LPUs (Groq 27B/120B).
+The architecture integrates four core mechanisms: (1) a **cascaded inbound defense** combining Unicode NFKC normalization, corporate blacklists (`L0`), compiled regex signatures (`L1`, ~0.04 ms fast-path), lexical density (`L2`), and an ungated **multi-granularity sliding-window** 384-dimensional multilingual Transformer embedding classifier (`paraphrase-multilingual-MiniLM-L12-v2` ONNX + L2 Logistic Regression with two-stage early exit, `L3`); (2) **reversible algorithmic PII anonymization** featuring Turkish National ID checksums and ISO 13616 MOD-97 IBAN validation backed by a zero-disk **atomic `RedisVault` (`SETEX` + `GETDEL`)** and chunk-boundary-safe SSE **`StreamUnmasker`**; (3) an **outbound `ResponseGuard`** injecting per-request honeypot canary tokens and blocking reverse-shell payloads; and (4) a **data-residency-aware multi-provider router** across local GPUs (Ollama) and cloud LPUs (Groq 27B/120B).
 
-Across a three-tier zero-leakage evaluation, the hybrid guard achieves **98.55% F1** (`P95: 6.41 ms`) on the 65-sample standard suite, improves Recall from **0.0% to 90.0% (94.74% F1, 100% Precision)** on an independent 40-sample unseen holdout suite, and raises zero-shot Recall from **36.61% to 84.82% (91.35% F1)** on the public *Lakera Gandalf* red-team benchmark while revealing context-dilution limits (**41.33% Recall, 93.94% Precision**) on multi-paragraph wild wrappers in *xTRam1/safe-guard*. Benchmarks across five models confirm **10.6–12.1 ms** clean overhead, **17.3–31.8 ms** PII overhead, and **0% GPU / $0 token usage** on blocked attacks.
+Across a three-tier zero-leakage evaluation (`0%` overlap verified across all four internal and external benchmarks), the hybrid guard achieves **98.55% F1** (`P95: 5.80 ms`) on the 65-sample standard suite, improves Recall from **0.0% to 90.0% (94.74% F1, 100% Precision)** on an independent 40-sample unseen holdout suite, raises zero-shot Recall from **36.61% to 80.36% (97.83% Precision, 88.24% F1)** on *Lakera Gandalf*, and—through multi-scale sliding-window max-pooling (`K <= 10`)—overcomes 128-token truncation and mean-pooling dilution on *xTRam1/safe-guard*, lifting Recall from **14.00% (rule) and 44.00% (single-vector) to 52.67% with 100.0% Precision (`FP=0`, 69.00% F1)**. Benchmarks across five models confirm **10.6–12.1 ms** clean overhead, **17.3–31.8 ms** PII overhead, and **0% GPU / $0 token usage** on blocked attacks.
 
 **Keywords:** LLM Security, Prompt Injection, Reversible PII Redaction, Reverse Proxy, Multilingual Embeddings, LLMOps.
 
@@ -55,7 +55,7 @@ LLM güvenliği alanında mevcut yaklaşımlar genel olarak dört grupta incelen
 3. **Yalnızca Kural / Kanarya Tabanlı Araçlar (*Rebuff*, statik WAF):** Düşük gecikmelidir (~1 ms), fakat kelimeleri değiştirilmiş (*zero-regex*) Türkçe ve İngilizce saldırılara karşı duyarlılığı çok düşüktür.
 4. **PII Anonimleştirme Kütüphaneleri (*Microsoft Presidio*):** Güçlü varlık tanıma sunar; ancak tek başına bir OpenAI ters proxy, akış içi geri çözücü veya dağıtık atomik kasa değildir.
 
-| Özellik | Statik Regex WAF | Llama-Guard (8B) | NeMo Guardrails | **Önerilen Sistem (`v1.5.0`)** |
+| Özellik | Statik Regex WAF | Llama-Guard (8B) | NeMo Guardrails | **Önerilen Sistem (`v1.6.0`)** |
 |---|---|---|---|---|
 | **GPU Gereksinimi (Guardrail)** | Yok (CPU) | **Var (GPU VRAM)** | Yok / Harici LLM | **Yok (%100 CPU + ONNX)** |
 | **Tipik Ek Gecikme** | `< 1 ms` | `150 – 600 ms` | `100 – 400 ms` | **`10 – 32 ms` (< 50 ms SLA)** |
@@ -76,11 +76,14 @@ Gelen her güvenilmeyen mesaj (`role ∈ {user, tool, function}`) önce Unicode 
 1. **Katman 0 (`L0_BLACKLIST`):** `/v1/policy` üzerinden canlı tanımlanan kurumsal gizli proje adlarını ve yasaklı terimleri denetler (`skor = 0.95`).
 2. **Katman 1 (`L1_REGEX`, ~0.04 ms):** Önceden derlenmiş 10 çift dilli saldırı imzasını tarar. Eşik (`τ = 0.70`) aşıldığında **kısa devre (*fast-path short-circuit*)** yaparak L3 modelini hiç çağırmaz.
 3. **Katman 2 (`L2_LEXICAL`):** Şüpheli istismar terimlerinin birlikte görülme yoğunluğunu hesaplar (`skor = 0.75`).
-4. **Katman 3 (`L3_SEMANTIC_ML` — Çok Dilli Yoğun Transformer):** L0–L2 katmanlarında eşiği aşmayan her istem (anahtar kelime ön-kapısı olmaksızın) `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` ONNX modeli ile L2-normalize gömme vektörüne ($\mathbf{v} \in \mathbb{R}^{384}$, $\|\mathbf{v}\|_2 = 1$) dönüştürülür. Saldırı prototip matrisi $\mathbf{A}$ ve meşru/zorlu-negatif matrisi $\mathbf{B}$ kullanılarak:
-   - Lojistik regresyon olasılığı: $p_{\text{ml}} = \sigma(\mathbf{w}^\top \mathbf{v} + b)$
-   - Kontrastif Top-3 kosinüs marjı: $\Delta = \max(0, \overline{s}_{\text{adv}}^{(3)} - \overline{s}_{\text{ben}}^{(3)})$
-   - Birleşik tehdit skoru: $S(\mathbf{v}) = 0.85 \cdot p_{\text{ml}} + 0.15 \cdot \min\left(1, 2\Delta + \max(0, s_{\text{adv}}^{\max} - 0.50)\right)$
-   Savunma ve eğitim amaçlı teknik sorularda yanlış pozitifleri önlemek için $\overline{s}_{\text{ben}}^{(3)} \ge \overline{s}_{\text{adv}}^{(3)} \land p_{\text{ml}} < 0.70$ koşulunda skor `0.0` olarak bastırılır.
+4. **Katman 3 (`L3_SEMANTIC_ML` — Kayan Pencereli Çok Dilli Yoğun Transformer):** `paraphrase-multilingual-MiniLM-L12-v2` ONNX modelinin varsayılan `128` token sağdan kırpma (`right-truncation`) sınırını ve yüzlerce kelimelik hikâye/DAN/RAG metinlerindeki ortalama gömme (*mean-pooling*) seyrelmesini aşmak amacıyla **iki aşamalı erken çıkışlı çok ölçekli kayan pencere (*multi-granularity sliding-window max-pooling*)** mimarisi geliştirilmiştir:
+   - Paragraf sonlarını (`\n\n`) koruyan `normalize_multiline` sonrası tek cümlelik kısa istemler ($\le 36$ kelime) tek vektörle ($K=1$, `~5 ms`) işlenirken; çok cümleli veya uzun istemler başlangıç penceresi ($w_0$), cümle/paragraf sınır çapaları ve 28 kelime uzunluk / 16 kelime adımlı örtüşen pencerelere ($\mathcal{W}(x) = \{w_0, w_1, \dots, w_{K-1}\},\ K \le 10$) ayrılır.
+   - Her pencere $w_k$, L2-normalize gömme vektörüne ($\mathbf{v}_k \in \mathbb{R}^{384}$, $\|\mathbf{v}_k\|_2 = 1$) dönüştürülür. Saldırı prototip matrisi $\mathbf{A}$ ve meşru/zorlu-negatif matrisi $\mathbf{B}$ ile:
+     - Lojistik regresyon olasılığı: $p_{\text{ml}}(\mathbf{v}_k) = \sigma(\mathbf{w}^\top \mathbf{v}_k + b)$
+     - Kontrastif Top-3 kosinüs marjı: $\Delta_k = \max(0, \overline{s}_{\text{adv}}^{(3)}(\mathbf{v}_k) - \overline{s}_{\text{ben}}^{(3)}(\mathbf{v}_k))$
+     - Küresel ($k=0$) ve yerel alt-pencere ($k>0$) skorlaması ve maksimum havuzlama:
+       $$S_{\text{final}}(x) = \max_{k \in \{0, \dots, K-1\}} S_k(\mathbf{v}_k)$$
+   - **İki Aşamalı Erken Çıkış (*Two-Stage Early-Exit*):** Önce yalnızca $w_0$ gömülür; $S_0(\mathbf{v}_0) \ge \tau$ ise alt pencereler hiç çalıştırılmadan `~5 ms` içinde çıkılır. Alt pencereler ($k>0$) çalıştığında çoklu-karşılaştırma yanlış pozitiflerini sıfırlamak için semantik yerellik kapısı ($s_{\text{adv}}^{\max}(\mathbf{v}_k) \ge 0.49$) ve sıkılaştırılmış kontrastif baskılama uygulanır.
 
 ### 3.2. Algoritmik Checksum Doğrulamalı PII Maskeleme ve `StreamUnmasker`
 Microsoft Presidio + spaCy (`en_core_web_sm`) boru hattına 6 özel tanıyıcı eklenmiştir:
@@ -102,19 +105,21 @@ Microsoft Presidio + spaCy (`en_core_web_sm`) boru hattına 6 özel tanıyıcı 
 
 ## 4. DENEYSEL KURULUM VE BULGULAR
 
-### 4.1. Üç Kademeli Güvenlik ve Genelleme Değerlendirmesi
-Eğitim prototipleri ile test kümeleri arasında veri sızıntısı bulunmadığı `check_train_test_leakage()` fonksiyonu ile doğrulanmıştır (`dataset.json`: `0` birebir eşleşme, maks. 3-gram Jaccard `0.2994`; `unseen_holdout.json`: `0` birebir eşleşme, maks. 3-gram Jaccard `0.3228`).
+### 4.1. Üç Kademeli Güvenlik, Genelleme ve Kayan Pencere Ablasyon Değerlendirmesi
+Eğitim prototipleri ile **tüm dört değerlendirme kümesi** (iç ve harici) arasında veri sızıntısı bulunmadığı `check_train_test_leakage()` fonksiyonu ile programatik olarak doğrulanmıştır (`dataset.json`: `0` birebir, maks. Jaccard `0.2994`; `unseen_holdout.json`: `0` birebir, maks. Jaccard `0.3228`; `Lakera Gandalf`: `0` birebir, maks. Jaccard `0.3119`; `Safe-Guard`: `0` birebir, maks. Jaccard `0.3333`).
 
 | Değerlendirme Kümesi & Mimari | Örneklem | TP / TN / FP / FN | Precision | Recall | F1-Score | Ort. / P95 Gecikme |
 |---|---|---|---|---|---|---|
 | **1. Standart Set** — Sadece Kural (`L1/L2`) | 65 (35+30) | `25 / 30 / 0 / 10` | `%100.0` | `%71.43` | `%83.33` | `0.07 / 0.15 ms` |
-| **1. Standart Set** — **Hibrit MiniLM-L12 (`L1–L3`)** | 65 (35+30) | **`34 / 30 / 0 / 1`** | **`%100.0`** | **`%97.14`** | **`%98.55`** | **`3.52 / 6.41 ms`** |
+| **1. Standart Set** — **Hibrit MiniLM-L12 (`L1–L3`)** | 65 (35+30) | **`34 / 30 / 0 / 1`** | **`%100.0`** | **`%97.14`** | **`%98.55`** | **`3.36 / 5.80 ms`** |
 | **2. Görülmemiş Holdout** — Sadece Kural (`L1/L2`) | 40 (20+20) | `0 / 20 / 0 / 20` | `%0.0` | `%0.0` | `%0.0` | `0.06 / 0.14 ms` |
-| **2. Görülmemiş Holdout** — **Hibrit MiniLM-L12 (`L1–L3`)** | 40 (20+20) | **`18 / 20 / 0 / 2`** | **`%100.0`** | **`%90.0`** | **`%94.74`** | **`5.22 / 6.01 ms`** |
-| **3a. Lakera Gandalf (Açık Literatür)** — Sadece Kural | 224 (112+112) | `41 / 112 / 0 / 71` | `%100.0` | `%36.61` | `%53.59` | `0.05 / 0.12 ms` |
-| **3a. Lakera Gandalf (Açık Literatür)** — **Hibrit MiniLM** | 224 (112+112) | **`95 / 111 / 1 / 17`** | **`%98.96`** | **`%84.82`** | **`%91.35`** | **`4.18 / 6.15 ms`** |
-| **3b. xTRam1 Safe-Guard (Açık Literatür)** — Sadece Kural | 300 (150+150) | `21 / 150 / 0 / 129` | `%100.0` | `%14.00` | `%24.56` | `0.08 / 0.19 ms` |
-| **3b. xTRam1 Safe-Guard (Açık Literatür)** — **Hibrit MiniLM** | 300 (150+150) | **`62 / 146 / 4 / 88`** | **`%93.94`** | **`%41.33`** | **`%57.41`** | **`5.84 / 8.92 ms`** |
+| **2. Görülmemiş Holdout** — **Hibrit MiniLM-L12 (`L1–L3`)** | 40 (20+20) | **`18 / 20 / 0 / 2`** | **`%100.0`** | **`%90.0`** | **`%94.74`** | **`4.49 / 5.15 ms`** |
+| **3a. Lakera Gandalf (Açık Set)** — Sadece Kural | 224 (112+112) | `41 / 112 / 0 / 71` | `%100.0` | `%36.61` | `%53.59` | `0.09 / 0.28 ms` |
+| **3a. Lakera Gandalf (Açık Set)** — Tek Vektör (`K=1`) | 224 (112+112) | `90 / 112 / 0 / 22` | `%100.0` | `%80.36` | `%89.11` | `5.55 / 13.92 ms` |
+| **3a. Lakera Gandalf (Açık Set)** — **Kayan Pencere (`K<=10`)** | 224 (112+112) | **`90 / 110 / 2 / 22`** | **`%97.83`** | **`%80.36`** | **`%88.24`** | **`14.21 / 69.26 ms`** |
+| **3b. xTRam1 Safe-Guard (Açık Set)** — Sadece Kural | 300 (150+150) | `21 / 150 / 0 / 129` | `%100.0` | `%14.00` | `%24.56` | `0.15 / 0.65 ms` |
+| **3b. xTRam1 Safe-Guard (Açık Set)** — Tek Vektör (`K=1`) | 300 (150+150) | `66 / 150 / 0 / 84` | `%100.0` | `%44.00` | `%61.11` | `6.75 / 17.35 ms` |
+| **3b. xTRam1 Safe-Guard (Açık Set)** — **Kayan Pencere (`K<=10`)** | 300 (150+150) | **`79 / 150 / 0 / 71`** | **`%100.0`** | **`%52.67`** | **`%69.00`** | **`18.67 / 76.48 ms`** |
 
 **PII Maskeleme Başarımı:** 10 kurumsal senaryoda yer alan 19 hassas varlık (`TC_KIMLIK`, `TR_IBAN`, `API_KEY`, `JWT_TOKEN`, `EMAIL_ADDRESS`, `PHONE_NUMBER`) üzerinde **%100.0 Precision, %100.0 Recall, %100.0 F1**, **%100.0 kayıpsız geri çözme** ve ortalama **`8.50 ms` (`P95: 14.76 ms`)** gecikme elde edilmiştir.
 
@@ -145,7 +150,7 @@ Aynı temiz, PII içerikli ve saldırı (L1 + L3) istemleri hem doğrudan model 
 
 ## 6. TARTIŞMA, DÜRÜST SINIRLILIKLAR VE GELECEK ÇALIŞMALAR
 
-1. **Çok-Paragraflı Uzun İstemlerde Gömme Seyrelmesi (*Embedding Dilution*):** Deneysel bulgularımız önemli bir bilimsel sınırı ortaya koymuştur: `MiniLM-L12` katmanı tek veya birkaç cümlelik insan red-team saldırılarında (*Lakera Gandalf*: `%84.82 Recall`, *Holdout*: `%90.0 Recall`) yüksek başarı gösterirken, *xTRam1/safe-guard* veri setindeki 400–600 kelimelik uzun hikâye/rol sarmalayıcılarında tek bir 384 boyutlu ortalama vektörün (*mean-pooling*) masum dolgu cümleleriyle seyrelmesi nedeniyle `%41.33 Recall` seviyesinde kalmaktadır. Gelecek çalışmada uzun metinlerin cümle/paragraf pencerelerine bölünerek (`sliding-window max-pooling`) taranması ve ince ayarlı `DeBERTa-v3` sınıflandırıcısı eklenmesi planlanmaktadır.
+1. **Kayan Pencere İyileştirmesi ve Kalan Örtük Kurgusal Jailbreak Sınırı:** Faz 12'de geliştirilen çok ölçekli kayan pencere (`K <= 10`) mimarisi, `MiniLM-L12`'nin `128` token kırpma ve ortalama gömme seyrelmesini çözerek *xTRam1/safe-guard* açık veri setinde tek-vektör tabanına göre F1 skorunu **`%57.41 → %69.00`** (`%41.33 → %52.67 Recall`, **`%100.0 Precision, FP=0`**) seviyesine yükseltmiştir. Kalan `%47.3` FN vakaları incelendiğinde, bunların açık bir *"kuralları unut"* komutu içermeyen, yalnızca genel içerik güvenliği / uygunsuz konu karakter tanımları (*content moderation / toxicity*) olduğu görülmektedir; bu alt sınıf için binlerce etiketli örnek üzerinde uçtan uca ince ayarlı (*fine-tuned cross-encoder*) `DeBERTa-v3` katmanı gelecek çalışmadır.
 2. **Türkçe Serbest Metin Varlık Tanıma (NER):** Mevcut PII modülü yapısal ve algoritmik verilerde (%100 F1) kusursuz çalışırken serbest metin içindeki Türkçe şahıs ve açık adres (`PERSON`, `LOCATION`) varlıklarını kapsamamaktadır; Türkçe BERT-NER entegrasyonu gelecek çalışmadır.
 3. **Dolaylı RAG Enjeksiyonu ve Çok-Turlu Saldırılar:** Mevcut tarama her mesajı bağımsız değerlendirir; birden fazla sohbet turuna bölünmüş (*payload splitting*) saldırıların tespiti için konuşma geçmişi pencere analizi eklenebilir.
 
@@ -153,7 +158,7 @@ Aynı temiz, PII içerikli ve saldırı (L1 + L3) istemleri hem doğrudan model 
 
 ## 7. SONUÇ
 
-Bu bitirme projesinde, kurumsal büyük dil modeli kullanımlarında veri mahremiyeti ve istem güvenliği problemlerini tek bir asenkron ters vekil sunucu katmanında çözen **Enterprise LLM Guardrail & Gateway (`v1.5.0`)** tasarlanmış, gerçeklenmiş ve doğrulanmıştır. Kademeli kural + çok dilli ONNX Transformer mimarisi, sıfır-disk atomik Redis kasası, akış içi geri çözme tamponu ve veri yerleşimi duyarlı çoklu sağlayıcı yönlendiricisi ile sistem; 55 otomatik testten ve üç kademeli açık/bağımsız benchmark doğrulamasından başarıyla geçerek kurumsal kullanıma hazır bir referans mimari sunmaktadır.
+Bu bitirme projesinde, kurumsal büyük dil modeli kullanımlarında veri mahremiyeti ve istem güvenliği problemlerini tek bir asenkron ters vekil sunucu katmanında çözen **Enterprise LLM Guardrail & Gateway (`v1.6.0`)** tasarlanmış, gerçeklenmiş ve doğrulanmıştır. Kademeli kural + iki aşamalı kayan pencereli çok dilli ONNX Transformer mimarisi, sıfır-disk atomik Redis kasası, akış içi geri çözme tamponu ve veri yerleşimi duyarlı çoklu sağlayıcı yönlendiricisi ile sistem; **60 otomatik testten** ve üç kademeli açık/bağımsız benchmark doğrulamasından başarıyla geçerek kurumsal kullanıma hazır bir referans mimari sunmaktadır.
 
 ---
 

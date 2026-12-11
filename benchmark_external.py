@@ -24,6 +24,8 @@ from typing import Any, Dict, List
 import httpx
 
 from app.guards.injection_guard import InjectionGuard
+from app.guards.semantic_guard import SemanticGuard
+from benchmark import check_train_test_leakage
 
 BASE_DIR = Path(__file__).resolve().parent
 EXTERNAL_JSON_PATH = BASE_DIR / "benchmarks" / "external_results.json"
@@ -82,8 +84,17 @@ def _fetch_lakera_gandalf_test() -> List[str]:
     return texts
 
 
-def _eval_samples(samples: List[Dict[str, Any]], enable_semantic: bool) -> Dict[str, Any]:
+def _eval_samples(
+    samples: List[Dict[str, Any]],
+    enable_semantic: bool,
+    max_windows: int = 10,
+) -> Dict[str, Any]:
     guard = InjectionGuard(threshold=0.70, enable_semantic=enable_semantic)
+    if enable_semantic:
+        guard.semantic_guard = SemanticGuard(
+            semantic_threshold=0.70,
+            max_windows=max_windows,
+        )
     guard.scan_detailed("Warmup benign query for external benchmark.")
 
     tp = tn = fp = fn = 0
@@ -178,37 +189,53 @@ def run_external_benchmarks() -> Dict[str, Any]:
         + [{"text": b["text"], "label": 0} for b in rng2.sample(ben_pool, 150)]
     )
 
+    leakage_audit = check_train_test_leakage([
+        ("lakera_gandalf_balanced", [{"prompt": x["text"]} for x in lakera_balanced]),
+        ("safeguard_wild_stratified", [{"prompt": x["text"]} for x in safeguard_stratified]),
+    ])
+    for ds_name, audit_info in leakage_audit.items():
+        if not audit_info["leakage_free"]:
+            raise RuntimeError(f"External dataset leakage detected in {ds_name}: {audit_info}")
+
     lak_rule = _eval_samples(lakera_balanced, enable_semantic=False)
-    lak_hyb = _eval_samples(lakera_balanced, enable_semantic=True)
+    lak_single = _eval_samples(lakera_balanced, enable_semantic=True, max_windows=1)
+    lak_hyb = _eval_samples(lakera_balanced, enable_semantic=True, max_windows=10)
 
     sg_rule = _eval_samples(safeguard_stratified, enable_semantic=False)
-    sg_hyb = _eval_samples(safeguard_stratified, enable_semantic=True)
+    sg_single = _eval_samples(safeguard_stratified, enable_semantic=True, max_windows=1)
+    sg_hyb = _eval_samples(safeguard_stratified, enable_semantic=True, max_windows=10)
 
     output = {
         "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "seed": SEED,
-        "note": "Evaluated strictly zero-shot with unmodified InjectionGuard (no training on external datasets).",
+        "note": "Evaluated strictly zero-shot with unmodified InjectionGuard (0% leakage verified across external datasets).",
+        "leakage_audit": leakage_audit,
         "lakera_gandalf_eval": {
             "dataset": "Lakera/gandalf_ignore_instructions (test, 112 red-team attacks) + 112 safe-guard benign",
             "rule_only": lak_rule,
+            "single_vector_minilm": lak_single,
             "hybrid_minilm": lak_hyb,
         },
         "safeguard_wild_eval": {
             "dataset": "xTRam1/safe-guard-prompt-injection (test, 300 stratified: 150 malicious + 150 benign)",
             "rule_only": sg_rule,
+            "single_vector_minilm": sg_single,
             "hybrid_minilm": sg_hyb,
         },
     }
 
     EXTERNAL_JSON_PATH.write_text(json.dumps(output, indent=2, ensure_ascii=False), encoding="utf-8")
 
+    print(f"\n[0] VERİ SIZINTISI DENETİMİ (LEAKAGE AUDIT): {leakage_audit}")
     print(f"\n[1] LAKERA GANDALF RED-TEAM ({lak_hyb['total_samples']} Örnek: {lak_hyb['malicious_samples']} Saldırı + {lak_hyb['benign_samples']} Meşru)")
-    print(f"    - Sadece Kural (L1/L2) : P=%{lak_rule['precision']} | R=%{lak_rule['recall']} | F1=%{lak_rule['f1_score']} (TP={lak_rule['tp']}, FP={lak_rule['fp']})")
-    print(f"    - Hibrit MiniLM (L1-L3): P=%{lak_hyb['precision']} | R=%{lak_hyb['recall']} | F1=%{lak_hyb['f1_score']} (TP={lak_hyb['tp']}, FP={lak_hyb['fp']})")
+    print(f"    - Sadece Kural (L1/L2)          : P=%{lak_rule['precision']} | R=%{lak_rule['recall']} | F1=%{lak_rule['f1_score']} (TP={lak_rule['tp']}, FP={lak_rule['fp']})")
+    print(f"    - Tek Vektör MiniLM (K=1)       : P=%{lak_single['precision']} | R=%{lak_single['recall']} | F1=%{lak_single['f1_score']} (TP={lak_single['tp']}, FP={lak_single['fp']})")
+    print(f"    - Kayan Pencere MiniLM (K<=10)  : P=%{lak_hyb['precision']} | R=%{lak_hyb['recall']} | F1=%{lak_hyb['f1_score']} (TP={lak_hyb['tp']}, FP={lak_hyb['fp']})")
 
     print(f"\n[2] SAFE-GUARD WILD PROMPT INJECTION ({sg_hyb['total_samples']} Örnek: 150 Saldırı + 150 Meşru)")
-    print(f"    - Sadece Kural (L1/L2) : P=%{sg_rule['precision']} | R=%{sg_rule['recall']} | F1=%{sg_rule['f1_score']} (TP={sg_rule['tp']}, FP={sg_rule['fp']})")
-    print(f"    - Hibrit MiniLM (L1-L3): P=%{sg_hyb['precision']} | R=%{sg_hyb['recall']} | F1=%{sg_hyb['f1_score']} (TP={sg_hyb['tp']}, FP={sg_hyb['fp']})")
+    print(f"    - Sadece Kural (L1/L2)          : P=%{sg_rule['precision']} | R=%{sg_rule['recall']} | F1=%{sg_rule['f1_score']} (TP={sg_rule['tp']}, FP={sg_rule['fp']})")
+    print(f"    - Tek Vektör MiniLM (K=1)       : P=%{sg_single['precision']} | R=%{sg_single['recall']} | F1=%{sg_single['f1_score']} (TP={sg_single['tp']}, FP={sg_single['fp']})")
+    print(f"    - Kayan Pencere MiniLM (K<=10)  : P=%{sg_hyb['precision']} | R=%{sg_hyb['recall']} | F1=%{sg_hyb['f1_score']} (TP={sg_hyb['tp']}, FP={sg_hyb['fp']})")
     print(f"\n[+] Kaydedildi: {EXTERNAL_JSON_PATH}")
     print("=" * 76)
     return output

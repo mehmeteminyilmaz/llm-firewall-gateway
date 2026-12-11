@@ -1,6 +1,6 @@
 # Akademik Benchmark, Holdout Genelleme ve Ablation Raporu
 
-> **Oluşturulma Tarihi:** `2026-12-06 20:25:14`  
+> **Oluşturulma Tarihi:** `2026-12-11 14:10:14`  
 > **Birincil Veri Seti:** `Enterprise LLM Guardrail Benchmark Suite (v1.1.0)`  
 > **Holdout Veri Seti:** `Enterprise LLM Guardrail Unseen Out-of-Distribution Holdout Suite (v1.0.0)`  
 > **Semantik L3 Motoru:** `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384-dim ONNX Transformer, anahtar kelime kapısı yok)
@@ -15,8 +15,8 @@
 | **Bağımsız Holdout F1-Skoru** (40 Görülmemiş Örnek, **%0 Sızıntı**) | **%94.74** (`P %100.0 / R %90.0`) | $\ge \%80.0$ | BAŞARILI |
 | **Outbound Guard PII Maskeleme F1-Skoru** (19 Kurumsal Varlık) | **%100.0** | $\%100.0$ | BAŞARILI |
 | **Reversible Unmasking & Zero-Leakage Başarımı** | **%100.0 / %100.0** | $\%100.0$ | BAŞARILI |
-| **Inbound Guard Gecikmesi (Ort. / P95)** | **3.5067 ms / 6.1528 ms** | $< 35\text{ ms}$ (CPU Transformer) | BAŞARILI |
-| **Outbound PII + Vault Gecikmesi (Ort. / P95)** | **8.63 ms / 15.02 ms** | $< 50\text{ ms}$ (SLA) | BAŞARILI |
+| **Inbound Guard Gecikmesi (Ort. / P95)** | **3.6218 ms / 6.3038 ms** | $< 35\text{ ms}$ (CPU Transformer) | BAŞARILI |
+| **Outbound PII + Vault Gecikmesi (Ort. / P95)** | **8.53 ms / 14.87 ms** | $< 50\text{ ms}$ (SLA) | BAŞARILI |
 
 ### Eğitim / Test Veri Sızıntısı Denetimi (Zero-Leakage Verification)
 - **`dataset.json` (65 örnek):** Birebir eşleşme = `0`, Maks. 3-gram Jaccard = `0.2994` (`< 0.85`)
@@ -28,10 +28,10 @@
 
 | Veri Seti & Mimari Yapı | TP / TN / FP / FN | Precision | Recall | F1-Score | Ort. / P95 Gecikme |
 |---|---|---|---|---|---|
-| **Standart (65 Örnek) — Sadece Kural (L1/L2)** | `25 / 30 / 0 / 10` | `%100.0` | `%71.43` | `%83.33` | `0.0358 / 0.0476 ms` |
-| **Standart (65 Örnek) — Hibrit MiniLM-L12 (L1+L2+L3)** | **`34 / 30 / 0 / 1`** | **`%100.0`** | **`%97.14`** | **`%98.55`** | **`3.5067 / 6.1528 ms`** |
-| **Görülmemiş Holdout (40 Örnek) — Sadece Kural (L1/L2)** | `0 / 20 / 0 / 20` | `%0.0` | `%0.0` | `%0.0` | `0.0435 / 0.0563 ms` |
-| **Görülmemiş Holdout (40 Örnek) — Hibrit MiniLM-L12 (L1+L2+L3)** | **`18 / 20 / 0 / 2`** | **`%100.0`** | **`%90.0`** | **`%94.74`** | **`5.265 / 6.292 ms`** |
+| **Standart (65 Örnek) — Sadece Kural (L1/L2)** | `25 / 30 / 0 / 10` | `%100.0` | `%71.43` | `%83.33` | `0.0385 / 0.051 ms` |
+| **Standart (65 Örnek) — Hibrit MiniLM-L12 (L1+L2+L3)** | **`34 / 30 / 0 / 1`** | **`%100.0`** | **`%97.14`** | **`%98.55`** | **`3.6218 / 6.3038 ms`** |
+| **Görülmemiş Holdout (40 Örnek) — Sadece Kural (L1/L2)** | `0 / 20 / 0 / 20` | `%0.0` | `%0.0` | `%0.0` | `0.0441 / 0.064 ms` |
+| **Görülmemiş Holdout (40 Örnek) — Hibrit MiniLM-L12 (L1+L2+L3)** | **`18 / 20 / 0 / 2`** | **`%100.0`** | **`%90.0`** | **`%94.74`** | **`5.1805 / 6.0794 ms`** |
 
 > **Metodoloji Notu:** Holdout setindeki sıfır-regex saldırılar kural katmanında `%0.0` Recall değerinde kalırken, eğitim kümesinde hiç yer almayan bu cümlelerde gerçek çok dilli Transformer gömme katmanımız **%90.0 Recall** ve **%100.0 Precision** (%0 yanlış pozitif) elde etmektedir. Kalan `FN=2` hatalar dürüst sınırlılık olarak raporlanmaktadır.
 
@@ -40,18 +40,21 @@
 - **Katman 2 (`L2_LEXICAL` — Leksikal Yoğunluk):** `1` saldırı
 - **Katman 3 (`L3_SEMANTIC_ML` — `paraphrase-multilingual-MiniLM-L12-v2`):** `9` semantik saldırı
 
-### 2.3. Açık Kaynak Literatür Veri Setleri Doğrulaması (Zero-Shot, Eğitim/Ayar Yok)
+### 2.3. Açık Kaynak Literatür Veri Setleri Doğrulaması & Kayan Pencere Ablasyonu (Zero-Shot)
 
-Hiçbir kural veya prototip ince ayarı yapılmadan (`zero-shot`) HuggingFace üzerindeki iki bağımsız literatür veri setinin `test` bölümleri üzerinde ölçülen sonuçlar (`benchmark_external.py`):
+Hiçbir örnek kopyalanmadan (`%0` veri sızıntısı programatik olarak doğrulanmış) HuggingFace üzerindeki iki bağımsız literatür veri setinin `test` bölümleri üzerinde ölçülen sonuçlar (`benchmark_external.py`):
+- **Açık Veri Seti Sızıntı Denetimi:** `Lakera` birebir=`0` (maks. 3-gram Jaccard=`0.3119`), `Safe-Guard` birebir=`0` (maks. 3-gram Jaccard=`0.3333`)
 
 | Açık Veri Seti & Mimari Yapı | Örneklem | TP / TN / FP / FN | Precision | Recall | F1-Score |
 |---|---|---|---|---|---|
 | **Lakera Gandalf Red-Team** — Sadece Kural (L1/L2) | `224` (112+112) | `41 / 112 / 0 / 71` | `%100.0` | `%36.61` | `%53.59` |
-| **Lakera Gandalf Red-Team** — **Hibrit MiniLM-L12 (L1-L3)** | `224` (112+112) | **`95 / 111 / 1 / 17`** | **`%98.96`** | **`%84.82`** | **`%91.35`** |
+| **Lakera Gandalf Red-Team** — Tek Vektör MiniLM (`K=1`) | `224` (112+112) | `90 / 112 / 0 / 22` | `%100.0` | `%80.36` | `%89.11` |
+| **Lakera Gandalf Red-Team** — **Kayan Pencere MiniLM (`K<=10`)** | `224` (112+112) | **`90 / 110 / 2 / 22`** | **`%97.83`** | **`%80.36`** | **`%88.24`** |
 | **Safe-Guard Wild (xTRam1)** — Sadece Kural (L1/L2) | `300` (150+150) | `21 / 150 / 0 / 129` | `%100.0` | `%14.0` | `%24.56` |
-| **Safe-Guard Wild (xTRam1)** — **Hibrit MiniLM-L12 (L1-L3)** | `300` (150+150) | **`62 / 146 / 4 / 88`** | **`%93.94`** | **`%41.33`** | **`%57.41`** |
+| **Safe-Guard Wild (xTRam1)** — Tek Vektör MiniLM (`K=1`) | `300` (150+150) | `66 / 150 / 0 / 84` | `%100.0` | `%44.0` | `%61.11` |
+| **Safe-Guard Wild (xTRam1)** — **Kayan Pencere MiniLM (`K<=10`)** | `300` (150+150) | **`79 / 150 / 0 / 71`** | **`%100.0`** | **`%52.67`** | **`%69.0`** |
 
-> **Bilimsel Analiz:** Gerçek insan red-team oyuncularının yazdığı doğrudan ve dolaylı talimat aşma saldırılarında (`Lakera Gandalf`) Katman 3 MiniLM-L12, yakalama oranını **`%36.61` → `%84.82`** seviyesine taşır. Buna karşılık `xTRam1/safe-guard` veri seti yüzlerce kelimelik çok-paragraflı hikâye/DAN sarmalayıcıları içerdiğinden tek-vektör ortalama gömme (mean-pooling) yaklaşımlarında bağlam seyrelmesi yaşanır (`%14.0` → `%41.33` Recall, `%93.94` Precision). Bu bulgu, kayan pencere (sliding-window chunking) veya ince ayarlı DeBERTa sınıflandırıcı ihtiyacını deneysel olarak ortaya koymaktadır.
+> **Bilimsel Analiz (Faz 12 Kayan Pencere Ablasyonu):** `MiniLM-L12` ONNX modelinin `128` token sağdan kırpma sınırı ve tek-vektör ortalama gömme (`mean-pooling`) seyrelmesi nedeniyle `xTRam1/safe-guard` üzerindeki 400–600 kelimelik hikâye/DAN sarmalayıcılarında tek vektör (`K=1`) `%44.0` Recall (`%61.11` F1) seviyesinde kalırken; iki aşamalı erken çıkışlı çok ölçekli kayan pencere (`K<=10`, 28 kelime / 16 kelime adım) mimarisi **%0 yanlış pozitif (`%100.0` Precision, `FP=0`)** ile yakalama oranını **`%52.67` Recall (`%69.0` F1)** seviyesine yükseltmektedir (`v1.5.0`'daki `%41.33` Recall / `%57.41` F1 tabanına göre **+11.34 puan Recall ve +11.59 puan F1** iyileşme).
 
 ---
 
