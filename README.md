@@ -1,7 +1,7 @@
 # Enterprise LLM Guardrail & Gateway
 
 > **Kurumsal Büyük Dil Modelleri İçin Yüksek Performanslı Güvenlik Proxy'si ve LLMOps İzleme Sistemi**  
-> *Bitirme Projesi (Capstone Project — v1.6.0)*
+> *Bitirme Projesi (Capstone Project — v1.7.0)*
 
 [![Python Version](https://img.shields.io/badge/Python-3.11+-blue.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -9,7 +9,7 @@
 [![OpenAI Compatible](https://img.shields.io/badge/OpenAI%20SDK-Drop--In%20Proxy-412991.svg?logo=openai&logoColor=white)](#c-openai-sdk--langchain-drop-in-proxy-kullanımı-faz-5)
 [![Docker](https://img.shields.io/badge/Docker-Compose%20Ready-2496ED.svg?logo=docker&logoColor=white)](#seçenek-1-docker-ile-tek-komutta-kurulum-önerilen)
 [![CI](https://github.com/mehmeteminyilmaz/llm-firewall-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/mehmeteminyilmaz/llm-firewall-gateway/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/Pytest-60%20Passed-success.svg?logo=pytest&logoColor=white)](#3-otomatik-test-ve-regresyon-paketini-çalıştırma)
+[![Tests](https://img.shields.io/badge/Pytest-67%20Passed-success.svg?logo=pytest&logoColor=white)](#3-otomatik-test-ve-regresyon-paketini-çalıştırma)
 [![Response Guard](https://img.shields.io/badge/Response%20Guard-Canary%20%26%20Leakage%20Defense-orange.svg)](#d-outbound-response-guardrail-canary-token--sızıntı-kalkanı)
 [![Multi-Model Bench](https://img.shields.io/badge/Multi--Model%20Bench-5%20LLMs%20(GPU%20%2B%20Cloud%20120B)-2563EB.svg)](#farklı-modellerde-performans-etkisi-yerel-gpu--bulut-lpu-27b--120b)
 [![Security](https://img.shields.io/badge/Holdout%20F1-94.7%25%20(%250%20Leakage)-red.svg)](#8-akademik-metrikler-ablation-analizi-ve-benchmark-sonuçları-faz-4b--faz-8)
@@ -50,6 +50,8 @@ Kurumlar verimliliği artırmak amacıyla LLM (OpenAI, Anthropic, yerel vLLM/Oll
 ---
 
 ## 2. Kapsamlı Sistem Mimarisi
+
+![Enterprise LLM Guardrail & Gateway — İki Yönlü Güvenlik ve Gözlemlenebilirlik Hattı](docs/assets/architecture_overview.png)
 
 Aşağıdaki şema, sistemin tüm katmanlarını (İstemci, Güvenlik Ağ Geçidi, Veri/Önbellek, Hedef LLM'ler ve LLMOps SOC Paneli) detaylı veri akışıyla göstermektedir:
 
@@ -253,7 +255,12 @@ flowchart TB
   - 3 yerel RTX 3050 GPU modeli + 2 canlı Groq Bulut LPU (27B & 120B) modelini kapsayan 5 modelli performans analizi ve akademik bitirme tezi taslağı ([`docs/BITIRME_RAPORU_TASLAGI.md`](docs/BITIRME_RAPORU_TASLAGI.md))
 - [x] **Faz 12: İki Aşamalı Çok Ölçekli Kayan Pencere (`Sliding-Window Max-Pooling`) L3 Tarayıcısı (`v1.6.0`)**
   - `MiniLM-L12` ONNX modelinin `128` token sağdan kırpma (`right-truncation`) sınırını ve uzun hikâye/DAN/RAG metinlerindeki ortalama gömme (`mean-pooling`) seyrelmesini ortadan kaldıran `segment_windows` + iki aşamalı erken çıkışlı (*two-stage early-exit*) batch ONNX motoru
-  - `xTRam1/safe-guard` (300 örnek) açık veri setinde `%0` yanlış pozitif (**%100.0 Precision, `FP=0`**) ile Recall değerini **`%41.33 → %52.67` (%69.00 F1)** seviyesine yükselten ablasyon doğrulaması (`test_phase12_sliding_window.py`)
+  - `xTRam1/safe-guard` (300 örnek) açık veri setinde `%0` yanlış pozitif (**%100.0 Precision, `FP=0`**) ile Recall değerini **`%41.33 → %52.67` (%69.00 F1)** seviyesine yükselten ablasyon doğrulaması (`tests/test_phase12_sliding_window.py`)
+- [x] **Faz 13: Gizleme Çözücü, Çok Turlu/RAG Savunma, Çıktı DLP, Prometheus `/metrics` & Paket Düzeni (`v1.7.0`)**
+  - **Base64 / Hex / URL Ön-Çözümleyici (`extract_decoded_payloads`):** Gizlenmiş L1 ve L3 (Türkçe semantik) saldırı yüklerini çözümlerken JWT ve SHA-256 özetlerinde sıfır yanlış pozitif üretir
+  - **Çok Turlu Saldırı Birleştirme (`MULTI_TURN_SPLIT`) & Dolaylı RAG Etiketleme (`INDIRECT_RAG_TOOL`):** 4 kullanıcı turuna bölünmüş parçalı saldırıları ve `role="tool"` doküman/araç enjeksiyonlarını yakalar
+  - **Üçüncü Taraf Çıktı PII Maskeleme (`scrub_unsolicited_pii`) & Prometheus `/metrics`:** Kullanıcının kendi PII verisini korurken modelin sızdırdığı yabancı T.C./IBAN/API sırlarını `[REDACTED_3RD_PARTY_*]` olarak temizler; `/metrics` uç noktasından standart Prometheus `0.0.4` telemetrisi sunar
+  - Standart `pyproject.toml`, `tests/` (67 test), `scripts/` ve `docs/assets/` akademik grafik yapısı (`scripts/build_deliverables.py`)
 
 ---
 
@@ -306,7 +313,7 @@ python -m streamlit run dashboard.py
 SOC Paneli: [http://localhost:8501](http://localhost:8501)
 
 #### 3. Otomatik Test ve Regresyon Paketini Çalıştırma
-`pytest -q` (60 test) ve `python benchmark.py` her push'ta GitHub Actions üzerinde de çalışır. Testler `conftest.py` sayesinde geçici bir veritabanında izole çalışır, canlı SOC veritabanınızı (`llmops.db`) kirletmez:
+`pytest -q` (67 test, `tests/` dizini) ve `python benchmark.py` her push'ta GitHub Actions üzerinde de çalışır. Testler `tests/conftest.py` sayesinde geçici bir veritabanında izole çalışır, canlı SOC veritabanınızı (`llmops.db`) kirletmez:
 ```bash
 pytest -q
 ```
@@ -343,6 +350,7 @@ GROQ_API_KEY=gsk_...
 | `GET/PUT` | `/v1/policy` | Canlı güvenlik politikasını okur ve günceller. Ayrı **`ADMIN_API_KEY` (`X-Admin-Key`)** rol denetimiyle korunur (çalışan anahtarlarına `HTTP 403`). |
 | `POST` | `/v1/policy/reset` | Canlı güvenlik politikasını fabrika varsayılanlarına sıfırlar (`ADMIN_API_KEY` gerektirir). |
 | `GET` | `/health` | Sistem sağlık durumu, aktif LLM modu (`simulated` / `live`), kasa oturum sayısı ve rate-limit yapılandırması. |
+| `GET` | `/metrics` | Prometheus / Grafana uyumlu sıfır-içerikli durum, PII türü, aktif kasa oturumu ve gecikme telemetri uç noktası (`text/plain; version=0.0.4`). |
 | `GET` | `/docs` | Etkileşimli OpenAPI / Swagger dokümantasyonu. |
 
 ### Çevre Değişkenleri (`.env`)
@@ -550,7 +558,9 @@ Detaylı kategori ve varlık kırılımları için otomatik üretilen [`BENCHMAR
 | **Reversible Unmasking & Zero-Leakage Başarımı** | $\%100.0$ | **%100.0** (Sıfır veri kaybı ve atomik `GETDEL` imhası) |
 | **Inbound Guard Gecikmesi (Ort. / P95)** | $< 35.0\text{ ms}$ (CPU Transformer) | **3.36 ms / 5.80 ms** (L1 kısa-devre: ~0.04 ms) |
 | **Outbound Guard PII + Vault Gecikmesi (Ort. / P95)** | $< 50.0\text{ ms}$ | **8.27 ms / 14.80 ms** |
-| **Otomatik Test Paketi (`pytest`)** | $\%100.0$ | **60 / 60 Test Başarılı** |
+| **Otomatik Test Paketi (`pytest`)** | $\%100.0$ | **67 / 67 Test Başarılı** |
+
+![Üç Kademeli Güvenlik ve Kayan Pencere Ablasyon Karşılaştırması](docs/assets/security_ablation_chart.png)
 
 ### Üç Kademeli Ablation Analizi: Sadece Kural (L1/L2) vs Tek Vektör vs Kayan Pencere MiniLM-L12 (L1+L2+L3)
 
@@ -568,6 +578,8 @@ Detaylı kategori ve varlık kırılımları için otomatik üretilen [`BENCHMAR
 | **xTRam1 Safe-Guard Wild (300 Örnek) — Kayan Pencere MiniLM (`K<=10`)** | **`79 / 71`** | **`%100.0`** | **`%52.67`** | **`%69.00`** | **`18.67 ms / 76.48 ms`** |
 
 ### Farklı Modellerde Performans Etkisi (Yerel GPU + Bulut LPU 27B & 120B)
+
+![5 Modelli Performans Analizi: Yerel RTX 3050 GPU vs Groq Bulut LPU](docs/assets/model_overhead_chart.png)
 
 `python benchmark_models.py llama3.2:1b qwen2.5:1.5b gemma2:2b qwen/qwen3.8-27b openai/gpt-oss-120b` komutu aynı istekleri hem **doğrudan sağlayıcıya** hem de **Gateway üzerinden** göndererek ölçer. Ham sonuçlar: [`benchmarks/model_results.json`](benchmarks/model_results.json) (SOC Panelindeki **Model Performansı** sekmesinde görselleştirilir).
 
@@ -599,8 +611,28 @@ llm-firewall-gateway/
 │   └── workflows/
 │       └── ci.yml                 # Push'ta pytest + benchmark kalite kapısı
 ├── docs/
+│   ├── assets/                    # Mimari diyagram ve deneysel benchmark grafikleri (PNG)
 │   ├── BITIRME_RAPORU_TASLAGI.md  # Akademik bitirme projesi raporu / tez bölümleri taslağı
 │   └── SUNUM_REHBERI.md           # Jüri sunumu: canlı demo, beklenen sorular, sınırlılıklar
+├── scripts/
+│   ├── build_deliverables.py      # Akademik grafikler, .pptx sunum ve .docx tez üretim betiği
+│   ├── send_request.ps1           # Canlı PowerShell meşru istek betiği
+│   └── test_attack.ps1            # Canlı PowerShell saldırı simülasyon betiği
+├── tests/
+│   ├── conftest.py                # Pytest ortak yapılandırması ve izole test veritabanı kurulumu
+│   ├── test_phase1.py             # Faz 1 PII maskeleme ve unmasking testleri
+│   ├── test_phase2.py             # Faz 2 Heuristic & Prompt Injection testleri
+│   ├── test_phase3.py             # Faz 3 Vault, LLM servisi ve Token testleri
+│   ├── test_phase5.py             # Faz 5 OpenAI SDK uyumu, Maliyet, PII Tür ve Rate Limit testleri
+│   ├── test_phase6_pii.py         # Faz 6 TR IBAN (MOD-97), JWT ve Bearer jeton testleri
+│   ├── test_phase7_response_guard.py      # Faz 7 Canary token, sızıntı ve exploit çıktı testleri
+│   ├── test_phase8_semantic_guard.py      # Faz 8 Katman 3 Semantik Vektör & ML sınıflandırıcı testleri
+│   ├── test_phase9_router.py              # Faz 9 Akıllı Çoklu Sağlayıcı Yönlendiricisi & Failover testleri
+│   ├── test_phase10_live_policy.py        # Faz 10 Canlı Güvenlik Politikası, RBAC & SSE Response Guard testleri
+│   ├── test_phase11_redis_vault.py        # Faz 11 Sıfır-disk RedisVault atomik GETDEL, TTL ve kota testleri
+│   ├── test_phase12_sliding_window.py     # Faz 12 Çok ölçekli kayan pencereli uzun bağlam L3 testleri
+│   ├── test_phase13_advanced_defenses.py  # Faz 13 Base64/Hex çözücü, çok turlu/RAG, çıktı DLP ve /metrics testleri
+│   └── test_security_regressions.py       # Güvenlik regresyon testleri (Unicode/zero-width, 502 vault purge vb.)
 ├── .streamlit/
 │   └── config.toml                # Kurumsal SOC panel tema yapılandırması
 ├── app/
@@ -637,24 +669,10 @@ llm-firewall-gateway/
 ├── dashboard.py                   # Çift modlu (SOC Güvenlik Raporu + Kurumsal Asistan Sohbet) editoryal operasyon konsolu
 ├── demo_baslat.bat                # Tek tıkla Ollama + Gateway + Streamlit başlatıcı betik (Windows)
 ├── generate_traffic.py            # Canlı test trafiği üretici (sentetik istekler)
+├── pyproject.toml                 # Standart Python proje üst verisi ve pytest yapılandırması
 ├── requirements.txt               # Python bağımlılıkları
 ├── .env.example                   # Örnek çevre değişkenleri şablonu
 ├── .gitignore                     # Güvenlik ve geçici dosya kuralları
-├── send_request.ps1               # Canlı PowerShell meşru istek betiği
-├── test_attack.ps1                # Canlı PowerShell saldırı simülasyon betiği
-├── conftest.py                    # Pytest ortak yapılandırması ve izole test veritabanı kurulumu
-├── test_phase1.py                 # Faz 1 PII maskeleme ve unmasking testleri
-├── test_phase2.py                 # Faz 2 Heuristic & Prompt Injection testleri
-├── test_phase3.py                 # Faz 3 Vault, LLM servisi ve Token testleri
-├── test_phase5.py                 # Faz 5 OpenAI SDK uyumu, Maliyet, PII Tür ve Rate Limit testleri
-├── test_phase6_pii.py             # Faz 6 TR IBAN (MOD-97), JWT ve Bearer jeton testleri
-├── test_phase7_response_guard.py  # Faz 7 Canary token, sızıntı ve exploit çıktı testleri
-├── test_phase8_semantic_guard.py  # Faz 8 Katman 3 Semantik Vektör & ML sınıflandırıcı testleri
-├── test_phase9_router.py          # Faz 9 Akıllı Çoklu Sağlayıcı Yönlendiricisi & Otomatik Failover testleri
-├── test_phase10_live_policy.py    # Faz 10 Canlı Güvenlik Politikası, RBAC & SSE Response Guard testleri
-├── test_phase11_redis_vault.py    # Faz 11 Sıfır-disk RedisVault atomik GETDEL, TTL ve çoklu-worker kota testleri
-├── test_phase12_sliding_window.py # Faz 12 Çok ölçekli kayan pencereli (sliding-window) uzun bağlam L3 testleri
-├── test_security_regressions.py   # Güvenlik regresyon testleri (Unicode/zero-width, 502 vault purge vb.)
 ├── Dockerfile                     # ONNX MiniLM-L12 ve spaCy ön-ısıtmalı konteyner imajı tanımı
 ├── docker-compose.yml             # Sıfır-disk Redis + Gateway + SOC Dashboard çoklu servis orkestrasyonu
 ├── LICENSE                        # MIT lisans metni

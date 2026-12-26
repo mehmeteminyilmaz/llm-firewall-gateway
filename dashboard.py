@@ -510,7 +510,7 @@ st.markdown(
     <h1>{title_txt}</h1>
   </div>
   <div class="stamp">
-    <span class="live {dot}"></span><b>{state}</b> · sürüm {health.get('version', '1.6.0')}<br>
+    <span class="live {dot}"></span><b>{state}</b> · sürüm {health.get('version', '1.7.0')}<br>
     {now_txt}
   </div>
 </div>

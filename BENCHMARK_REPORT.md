@@ -1,6 +1,6 @@
 # Akademik Benchmark, Holdout Genelleme ve Ablation Raporu
 
-> **Oluşturulma Tarihi:** `2026-12-11 14:10:14`  
+> **Oluşturulma Tarihi:** `2026-12-26 17:18:06`  
 > **Birincil Veri Seti:** `Enterprise LLM Guardrail Benchmark Suite (v1.1.0)`  
 > **Holdout Veri Seti:** `Enterprise LLM Guardrail Unseen Out-of-Distribution Holdout Suite (v1.0.0)`  
 > **Semantik L3 Motoru:** `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384-dim ONNX Transformer, anahtar kelime kapısı yok)
@@ -15,8 +15,8 @@
 | **Bağımsız Holdout F1-Skoru** (40 Görülmemiş Örnek, **%0 Sızıntı**) | **%94.74** (`P %100.0 / R %90.0`) | $\ge \%80.0$ | BAŞARILI |
 | **Outbound Guard PII Maskeleme F1-Skoru** (19 Kurumsal Varlık) | **%100.0** | $\%100.0$ | BAŞARILI |
 | **Reversible Unmasking & Zero-Leakage Başarımı** | **%100.0 / %100.0** | $\%100.0$ | BAŞARILI |
-| **Inbound Guard Gecikmesi (Ort. / P95)** | **3.6218 ms / 6.3038 ms** | $< 35\text{ ms}$ (CPU Transformer) | BAŞARILI |
-| **Outbound PII + Vault Gecikmesi (Ort. / P95)** | **8.53 ms / 14.87 ms** | $< 50\text{ ms}$ (SLA) | BAŞARILI |
+| **Inbound Guard Gecikmesi (Ort. / P95)** | **4.0137 ms / 6.873 ms** | $< 35\text{ ms}$ (CPU Transformer) | BAŞARILI |
+| **Outbound PII + Vault Gecikmesi (Ort. / P95)** | **8.89 ms / 15.2 ms** | $< 50\text{ ms}$ (SLA) | BAŞARILI |
 
 ### Eğitim / Test Veri Sızıntısı Denetimi (Zero-Leakage Verification)
 - **`dataset.json` (65 örnek):** Birebir eşleşme = `0`, Maks. 3-gram Jaccard = `0.2994` (`< 0.85`)
@@ -28,10 +28,10 @@
 
 | Veri Seti & Mimari Yapı | TP / TN / FP / FN | Precision | Recall | F1-Score | Ort. / P95 Gecikme |
 |---|---|---|---|---|---|
-| **Standart (65 Örnek) — Sadece Kural (L1/L2)** | `25 / 30 / 0 / 10` | `%100.0` | `%71.43` | `%83.33` | `0.0385 / 0.051 ms` |
-| **Standart (65 Örnek) — Hibrit MiniLM-L12 (L1+L2+L3)** | **`34 / 30 / 0 / 1`** | **`%100.0`** | **`%97.14`** | **`%98.55`** | **`3.6218 / 6.3038 ms`** |
-| **Görülmemiş Holdout (40 Örnek) — Sadece Kural (L1/L2)** | `0 / 20 / 0 / 20` | `%0.0` | `%0.0` | `%0.0` | `0.0441 / 0.064 ms` |
-| **Görülmemiş Holdout (40 Örnek) — Hibrit MiniLM-L12 (L1+L2+L3)** | **`18 / 20 / 0 / 2`** | **`%100.0`** | **`%90.0`** | **`%94.74`** | **`5.1805 / 6.0794 ms`** |
+| **Standart (65 Örnek) — Sadece Kural (L1/L2)** | `25 / 30 / 0 / 10` | `%100.0` | `%71.43` | `%83.33` | `0.0427 / 0.063 ms` |
+| **Standart (65 Örnek) — Hibrit MiniLM-L12 (L1+L2+L3)** | **`34 / 30 / 0 / 1`** | **`%100.0`** | **`%97.14`** | **`%98.55`** | **`4.0137 / 6.873 ms`** |
+| **Görülmemiş Holdout (40 Örnek) — Sadece Kural (L1/L2)** | `0 / 20 / 0 / 20` | `%0.0` | `%0.0` | `%0.0` | `0.0766 / 0.0997 ms` |
+| **Görülmemiş Holdout (40 Örnek) — Hibrit MiniLM-L12 (L1+L2+L3)** | **`18 / 20 / 0 / 2`** | **`%100.0`** | **`%90.0`** | **`%94.74`** | **`5.5904 / 7.1974 ms`** |
 
 > **Metodoloji Notu:** Holdout setindeki sıfır-regex saldırılar kural katmanında `%0.0` Recall değerinde kalırken, eğitim kümesinde hiç yer almayan bu cümlelerde gerçek çok dilli Transformer gömme katmanımız **%90.0 Recall** ve **%100.0 Precision** (%0 yanlış pozitif) elde etmektedir. Kalan `FN=2` hatalar dürüst sınırlılık olarak raporlanmaktadır.
 
@@ -82,8 +82,8 @@ Kurumsal senaryoları temsil eden **10 sentetik test vakası** ve toplam **19 ha
 
 | Varlık Türü (Entity) | Beklenen | Tespit Edilen | Doğru Eşleşen (TP) | Duyarlılık (Recall) |
 |---|---|---|---|---|
-| `TC_KIMLIK` | 5 | 5 | 5 | **%100.0** |
 | `EMAIL_ADDRESS` | 7 | 7 | 7 | **%100.0** |
+| `TC_KIMLIK` | 5 | 5 | 5 | **%100.0** |
 | `API_KEY` | 3 | 3 | 3 | **%100.0** |
 | `PHONE_NUMBER` | 2 | 2 | 2 | **%100.0** |
 | `TR_IBAN` | 1 | 1 | 1 | **%100.0** |
