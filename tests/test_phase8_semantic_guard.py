@@ -18,7 +18,7 @@ from app.main import app
 from benchmark import check_train_test_leakage
 
 client = TestClient(app)
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def test_paraphrased_attacks_bypass_l1_regex_but_caught_by_l3_semantic():

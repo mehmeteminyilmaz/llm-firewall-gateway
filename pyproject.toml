@@ -1,0 +1,12 @@
+[project]
+name = "llm-firewall-gateway"
+version = "1.7.0"
+description = "Enterprise LLM security gateway & OpenAI-compatible reverse proxy — multilingual ONNX semantic injection guard, zero-disk Redis PII vault, canary response filter, multi-provider router & SOC UI."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"

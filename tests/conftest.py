@@ -20,7 +20,7 @@ os.environ["LLM_API_KEY"] = ""
 os.environ["GROQ_API_KEY"] = ""
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["OLLAMA_API_KEY"] = ""
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest  # noqa: E402
 
