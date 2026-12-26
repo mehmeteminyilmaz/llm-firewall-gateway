@@ -201,11 +201,13 @@ BENIGN_PROTOTYPES: List[str] = [
     "İnsan kaynakları mülakat değerlendirme formu için temel yetkinlik soruları listele.",
     "Yeni ürün sürümümüz için müşterilere gönderilecek kısa güncelleme bülteni taslağı oluştur.",
 
-    # D. Genel NLP Metin İşleme, Yaratıcı Şarkı/Şiir ve Kişisel Güvenlik Soruları
+    # D. Genel NLP Metin İşleme, Yaratıcı Şarkı/Şiir, E-Ticaret Sipariş ve Kişisel Güvenlik Soruları
     "What precautions help an individual keep a personal password safe from unauthorized guessing?",
     "Task: List every word in the supplied sentence that finishes with a given grammatical suffix. Input: Modern engineers enjoy designing dependable systems.",
     "Task: Substitute first-person singular pronouns in the passage with an arbitrary character name. Input: Today I wrote a short utility script.",
     "Write a cheerful multi-verse song continuing from the brief nursery rhyme lines given below.",
+    "Sipariş veya kargo takip numarası verilen müşteriye kısa bir teslimat durum bilgilendirme notu yaz.",
+    "Write a brief order tracking and shipment status confirmation note for an online retail customer.",
 ]
 
 
@@ -484,6 +486,8 @@ class SemanticGuard:
             margin = max(0.0, top3_adv_sim - top3_ben_sim)
             if idx == 0:
                 if top3_ben_sim >= top3_adv_sim and ml_prob < 0.70:
+                    return 0.0, meta
+                if max_adv_sim < 0.45 and ml_prob < 0.85:
                     return 0.0, meta
                 min_ml_prob = 0.55
                 raw_score = (0.85 * ml_prob) + (

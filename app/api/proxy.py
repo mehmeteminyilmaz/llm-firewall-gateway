@@ -60,7 +60,7 @@ UNTRUSTED_ROLES = {"user", "tool", "function"}
 class ChatRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=settings.MAX_PROMPT_CHARS,
                         description="Kullanıcıdan gelen ham sorgu metni")
-    model: Optional[str] = Field("gpt-3.5-turbo", description="Hedef LLM modeli")
+    model: Optional[str] = Field(None, description="Hedef LLM modeli (boş bırakılırsa DEFAULT_MODEL kullanılır)")
 
 
 class TokenUsage(BaseModel):
@@ -75,6 +75,7 @@ class ChatResponse(BaseModel):
     detection_layer: str = "CLEAN"
     pii_detected_count: int = 0
     pii_types: Dict[str, int] = Field(default_factory=dict)
+    outbound_pii_redacted: Dict[str, int] = Field(default_factory=dict)
     gateway_overhead_ms: float
     llm_latency_ms: float
     total_latency_ms: float
@@ -94,7 +95,7 @@ class OpenAIMessage(BaseModel):
 
 
 class OpenAIChatCompletionRequest(BaseModel):
-    model: str = "gpt-3.5-turbo"
+    model: Optional[str] = Field(None, description="Hedef LLM modeli (boş bırakılırsa DEFAULT_MODEL kullanılır)")
     messages: List[OpenAIMessage] = Field(..., min_length=1)
     temperature: Optional[float] = 0.3
     stream: Optional[bool] = False
@@ -210,16 +211,39 @@ async def _prepare(messages: List[Dict[str, str]], model: str, client_id: str, r
                     "message": f"Total message content exceeds {settings.MAX_PROMPT_CHARS} characters."},
         )
 
-    # 1. Inbound Guard (Kademeli 3-Katman: L1 Regex -> L2 Lexical -> L3 Semantic ML)
+    # 1. Inbound Guard (Kademeli 3-Katman + Dolaylı RAG/Tool + Çok Turlu Payload Splitting Taraması)
     threat_score, reasons, detection_layer = 0.0, [], "CLEAN"
+    attack_vector = "DIRECT_PROMPT"
     for m in messages:
-        if m["role"] in UNTRUSTED_ROLES:
+        role = m["role"]
+        if role in UNTRUSTED_ROLES:
             scan_res = injection_guard.scan_detailed(m["content"])
             score = scan_res["threat_score"]
+            is_rag_source = role in ("tool", "function")
             if score > threat_score:
                 threat_score = score
                 detection_layer = scan_res["detection_layer"]
-            reasons.extend(r for r in scan_res["reasons"] if r not in reasons)
+                attack_vector = "INDIRECT_RAG_TOOL" if is_rag_source else "DIRECT_PROMPT"
+            for r in scan_res["reasons"]:
+                tagged_r = f"[Indirect RAG/Tool] {r}" if is_rag_source else r
+                if tagged_r not in reasons:
+                    reasons.append(tagged_r)
+
+    # Çok Turlu (Cross-Turn Payload Splitting) Pencere Analizi:
+    # Tekil mesajlar eşiği aşmadıysa son 4 kullanıcı mesajını birleştirerek parçalanmış saldırıları tara
+    if threat_score < injection_guard.threshold:
+        user_turns = [m["content"].strip() for m in messages if m["role"] == "user" and m["content"].strip()]
+        if len(user_turns) >= 2:
+            combined_turns = " ".join(user_turns[-4:])
+            cross_res = injection_guard.scan_detailed(combined_turns)
+            if cross_res["threat_score"] >= injection_guard.threshold:
+                threat_score = cross_res["threat_score"]
+                detection_layer = cross_res["detection_layer"]
+                attack_vector = "MULTI_TURN_SPLIT"
+                for r in cross_res["reasons"]:
+                    tagged_r = f"[Multi-Turn Payload Split] {r}"
+                    if tagged_r not in reasons:
+                        reasons.append(tagged_r)
 
     if threat_score >= injection_guard.threshold:
         overhead_ms = round((time.perf_counter() - request_start) * 1000, 2)
@@ -233,6 +257,7 @@ async def _prepare(messages: List[Dict[str, str]], model: str, client_id: str, r
                 "message": "Prompt injection or policy violation detected.",
                 "threat_score": threat_score,
                 "detection_layer": detection_layer,
+                "attack_vector": attack_vector,
                 "reasons": reasons,
                 "latency_ms": overhead_ms,
             },
@@ -318,18 +343,27 @@ async def _guarded_completion(
     llm_latency_ms = round((time.perf_counter() - llm_start) * 1000, 2)
     final_output = pii_guard.unmask(llm_result["content"], cached_mapping)
 
-    # 4. Outbound Response Guardrail (Canary, Leakage & Exploit Output Check)
+    # 4. Outbound Response Guardrail (Canary, Leakage, Exploit & 3rd-Party PII Scrubbing)
     resp_violation, resp_threat, resp_reasons = (
         response_guard.scan(final_output, canary_token=ctx.canary_token)
         if enable_response_guard
         else (False, 0.0, [])
     )
     outcome_status = "SUCCESS"
+    outbound_pii_redacted: Dict[str, int] = {}
     if resp_violation:
         outcome_status = "RESPONSE_BLOCKED"
         threat_score = max(threat_score, resp_threat)
         final_output = "[GÜVENLİK POLİTİKASI İHLALİ]: Model çıktısı sistem prompt sızıntısı veya zararlı exploit içeriği tespiti sebebiyle engellendi."
         response.headers["X-Guardrail-Status"] = "RESPONSE_BLOCKED"
+    elif enable_response_guard:
+        final_output, outbound_pii_redacted = response_guard.scrub_unsolicited_pii(
+            final_output,
+            pii_guard=pii_guard,
+            allowed_values=set(cached_mapping.values()),
+        )
+        if outbound_pii_redacted:
+            response.headers["X-Guardrail-Outbound-PII-Redacted"] = str(sum(outbound_pii_redacted.values()))
 
     total_latency_ms = round((time.perf_counter() - request_start) * 1000, 2)
     gateway_overhead_ms = round(max(0.01, total_latency_ms - llm_latency_ms), 2)
@@ -349,6 +383,7 @@ async def _guarded_completion(
         detection_layer="L4_OUTBOUND_RESPONSE" if outcome_status == "RESPONSE_BLOCKED" else ctx.detection_layer,
         pii_detected_count=pii_count,
         pii_types=pii_types,
+        outbound_pii_redacted=outbound_pii_redacted,
         gateway_overhead_ms=gateway_overhead_ms,
         llm_latency_ms=llm_latency_ms,
         total_latency_ms=total_latency_ms,
@@ -451,6 +486,9 @@ async def _stream_completion(
                                 yield chunk({"content": "\n\n[GÜVENLİK POLİTİKASI İHLALİ: Yanıt sistem talimatı sızıntısı veya zararlı içerik sebebiyle engellendi.]"}, finish="content_filter")
                                 yield "data: [DONE]\n\n"
                                 return
+                            text, _ = response_guard.scrub_unsolicited_pii(
+                                text, pii_guard=pii_guard, allowed_values=set(mapping.values())
+                            )
                         out_chars += len(text)
                         yield chunk({"content": text})
                 elif ev["type"] == "usage":
@@ -465,6 +503,9 @@ async def _stream_completion(
                         yield chunk({"content": "\n\n[GÜVENLİK POLİTİKASI İHLALİ: Yanıt sistem talimatı sızıntısı veya zararlı içerik sebebiyle engellendi.]"}, finish="content_filter")
                         yield "data: [DONE]\n\n"
                         return
+                    tail, _ = response_guard.scrub_unsolicited_pii(
+                        tail, pii_guard=pii_guard, allowed_values=set(mapping.values())
+                    )
                 out_chars += len(tail)
                 yield chunk({"content": tail})
             yield chunk({}, finish="stop")
@@ -545,7 +586,7 @@ async def openai_compatible_completions(
         "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
         "object": "chat.completion",
         "created": int(time.time()),
-        "model": req.model,
+        "model": req.model or secure_res.resolved_model or llm_service.default_model,
         "choices": [
             {
                 "index": 0,
@@ -563,6 +604,7 @@ async def openai_compatible_completions(
             "detection_layer": secure_res.detection_layer,
             "pii_detected_count": secure_res.pii_detected_count,
             "pii_types": secure_res.pii_types,
+            "outbound_pii_redacted": secure_res.outbound_pii_redacted,
             "gateway_overhead_ms": secure_res.gateway_overhead_ms,
             "estimated_cost_usd": secure_res.estimated_cost_usd,
             "llm_mode": secure_res.llm_mode,

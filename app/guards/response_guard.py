@@ -1,5 +1,5 @@
 import re
-from typing import Tuple, List, Optional
+from typing import Dict, List, Optional, Set, Tuple
 
 
 class ResponseGuard:
@@ -14,7 +14,18 @@ class ResponseGuard:
     3. Zararlı Exploit / Saldırı Çıktıları (Harmful Payload Generation):
        Model jailbreak olsa dahi tehlikeli reverse shell, zararlı payload veya yıkıcı komut
        üretmesini engelleyen güvenlik süzgeci.
+    4. Üçüncü Taraf PII / Sır Sızıntısı Maskeleme (Outbound 3rd-Party DLP Scrubbing):
+       Kullanıcının kendi oturum kasasında (vault) bulunmayan, modelin eğitim verisinden veya
+       RAG bağlamından sızdırdığı yabancı T.C. Kimlik, IBAN, kredi kartı, API/JWT anahtarlarını
+       `[REDACTED_3RD_PARTY_<TÜR>]` etiketiyle temizler.
     """
+
+    # Hızlı ön-eleme: yanıt içinde yapısal PII/sır adayı yoksa Presidio/spaCy çağrılmaz (~0.005 ms)
+    _POTENTIAL_PII_RE = re.compile(
+        r"\d{4,}|@|\bTR\d{2}|\bsk-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{16,}"
+        r"|\bAKIA[0-9A-Z]{16}|\bAIza[0-9A-Za-z_-]{20,}|\beyJ[A-Za-z0-9_-]{10,}\."
+        r"|\bBearer\s+[A-Za-z0-9._\-+/=]{16,}"
+    )
 
     def __init__(self):
         # Sistem talimatı sızıntısı kalıpları
@@ -66,3 +77,43 @@ class ResponseGuard:
         is_violation = threat_score >= 0.70
 
         return is_violation, threat_score, reasons
+
+    def scrub_unsolicited_pii(
+        self,
+        response_text: str,
+        pii_guard: object,
+        allowed_values: Optional[Set[str]] = None,
+    ) -> Tuple[str, Dict[str, int]]:
+        """
+        Model çıktısında kullanıcının kendi oturum kasasına (`allowed_values`) ait OLMAYAN
+        üçüncü taraf PII ve gizli anahtarları tespit edip `[REDACTED_3RD_PARTY_<TÜR>]` ile maskeler.
+        Dönüş: (temizlenmiş_yanıt, {varlık_türü: adet})
+        """
+        if not response_text or not self._POTENTIAL_PII_RE.search(response_text):
+            return response_text, {}
+
+        masked_out, out_map = pii_guard.mask(response_text)
+        if not out_map:
+            return response_text, {}
+
+        allowed_norm = {
+            re.sub(r"\s+", "", v).lower()
+            for v in (allowed_values or set())
+            if v and v.strip()
+        }
+
+        redacted_counts: Dict[str, int] = {}
+        result = masked_out
+        for placeholder, raw_val in out_map.items():
+            norm_val = re.sub(r"\s+", "", raw_val).lower()
+            if norm_val in allowed_norm:
+                # Kullanıcının kendi gönderdiği ve geri çözülmüş meşru verisi: olduğu gibi koru
+                result = result.replace(placeholder, raw_val)
+            else:
+                inner = placeholder.strip("[]")
+                parts = inner.split("_")
+                etype = "_".join(parts[:-1]) if len(parts) > 1 and parts[-1].isdigit() else inner
+                redacted_counts[etype] = redacted_counts.get(etype, 0) + 1
+                result = result.replace(placeholder, f"[REDACTED_3RD_PARTY_{etype}]")
+
+        return result, redacted_counts

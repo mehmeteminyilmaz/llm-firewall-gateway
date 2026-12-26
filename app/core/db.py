@@ -108,3 +108,65 @@ def log_request(
 def get_db_path() -> str:
     """Aktif veritabanı dosya yolunu döner."""
     return DB_PATH
+
+
+def get_telemetry_summary() -> Dict[str, object]:
+    """Prometheus /metrics uç noktası için zero-content denetim tablosundan özet metrikleri toplar."""
+    _ensure_db()
+    conn = sqlite3.connect(DB_PATH, timeout=5)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT status,
+                   COUNT(*),
+                   COALESCE(SUM(pii_count), 0),
+                   COALESCE(SUM(total_tokens), 0),
+                   COALESCE(SUM(estimated_cost_usd), 0.0),
+                   COALESCE(AVG(gateway_latency_ms), 0.0),
+                   COALESCE(MAX(gateway_latency_ms), 0.0)
+            FROM audit_logs
+            GROUP BY status
+            """
+        )
+        by_status: Dict[str, int] = {}
+        total_req = 0
+        total_pii = 0
+        total_tokens = 0
+        total_cost = 0.0
+        weighted_lat_sum = 0.0
+        max_lat = 0.0
+        for st, cnt, pii_s, tok_s, cost_s, avg_l, max_l in cur.fetchall():
+            st_key = str(st or "UNKNOWN")
+            c = int(cnt)
+            by_status[st_key] = c
+            total_req += c
+            total_pii += int(pii_s)
+            total_tokens += int(tok_s)
+            total_cost += float(cost_s)
+            weighted_lat_sum += float(avg_l) * c
+            if float(max_l) > max_lat:
+                max_lat = float(max_l)
+
+        cur.execute("SELECT pii_types FROM audit_logs WHERE pii_count > 0")
+        pii_by_type: Dict[str, int] = {}
+        for (raw_json,) in cur.fetchall():
+            try:
+                parsed = json.loads(raw_json or "{}")
+                for k, v in parsed.items():
+                    pii_by_type[str(k)] = pii_by_type.get(str(k), 0) + int(v)
+            except Exception:
+                continue
+
+        return {
+            "total_requests": total_req,
+            "by_status": by_status,
+            "total_pii_masked": total_pii,
+            "pii_by_type": pii_by_type,
+            "total_tokens": total_tokens,
+            "total_cost_usd": round(total_cost, 6),
+            "avg_gateway_latency_ms": round(weighted_lat_sum / total_req, 3) if total_req else 0.0,
+            "max_gateway_latency_ms": round(max_lat, 3),
+        }
+    finally:
+        conn.close()

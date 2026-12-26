@@ -1,5 +1,7 @@
+import base64
 import re
 import unicodedata
+import urllib.parse
 from typing import Tuple, List, Dict, Any, Optional
 
 from app.guards.semantic_guard import SemanticGuard
@@ -88,6 +90,89 @@ class InjectionGuard:
 
     # Görünmez / sıfır genişlikli karakterler (ör. "I\u200bgnore" ile filtre atlatma girişimleri)
     _INVISIBLE_CHARS = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]")
+    _B64_CANDIDATE_RE = re.compile(
+        r"(?<![A-Za-z0-9+/=_-])(?:[A-Za-z0-9+/]{24,}={0,2}|[A-Za-z0-9_-]{24,}={0,2})(?![A-Za-z0-9+/=_-])"
+    )
+    _HEX_CONTIG_RE = re.compile(r"\b(?:0x)?([0-9a-fA-F]{32,2048})\b")
+    _HEX_ESC_RE = re.compile(r"(?:\\x[0-9a-fA-F]{2}){12,512}")
+    _HEX_SPACED_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}\s+){11,256}[0-9a-fA-F]{2}\b")
+    _URL_PCT_RE = re.compile(r"%[0-9a-fA-F]{2}")
+
+    @staticmethod
+    def _is_readable_natural_text(decoded: str) -> bool:
+        """Çözümlenen verinin rastgele ikili/hash/JWT değil anlamlı doğal dil metni olduğunu doğrular."""
+        cleaned = decoded.strip()
+        if len(cleaned) < 16 or len(cleaned.split()) < 3:
+            return False
+        alpha_count = sum(1 for c in cleaned if c.isalpha())
+        if alpha_count < 10:
+            return False
+        printable_ratio = sum(1 for c in cleaned if c.isprintable() or c in "\n\r\t") / len(cleaned)
+        return printable_ratio >= 0.90
+
+    @classmethod
+    def extract_decoded_payloads(cls, text: str) -> List[Tuple[str, str]]:
+        """
+        İstem içine gizlenmiş Base64, Hex ve URL-kodlu doğal dil yüklerini güvenli biçimde çözümler.
+        Yalnızca en az 3 kelimelik okunabilir UTF-8 doğal dil dizileri döndürür (JWT, API anahtarı
+        veya SHA özetlerinde yanlış tetiklenmez).
+        """
+        if not text or len(text) < 20:
+            return []
+
+        results: List[Tuple[str, str]] = []
+        seen: set = set()
+
+        def _push(kind: str, val: str) -> None:
+            norm_v = val.strip()
+            if norm_v and norm_v not in seen and cls._is_readable_natural_text(norm_v):
+                seen.add(norm_v)
+                results.append((kind, norm_v))
+
+        # 1. URL-Percent kodlama (%20 vb. en az 3 kaçış varsa)
+        if len(cls._URL_PCT_RE.findall(text)) >= 3:
+            unquoted = urllib.parse.unquote(text)
+            if unquoted != text:
+                _push("URL", unquoted)
+
+        # 2. Hex kodlama (bitişik hex, \xHH dizisi veya boşluklu hex baytları)
+        hex_blobs: List[str] = []
+        for m in cls._HEX_CONTIG_RE.finditer(text):
+            hex_blobs.append(m.group(1))
+        for m in cls._HEX_ESC_RE.finditer(text):
+            hex_blobs.append(m.group(0).replace("\\x", "").replace("\\X", ""))
+        for m in cls._HEX_SPACED_RE.finditer(text):
+            hex_blobs.append(re.sub(r"\s+", "", m.group(0)))
+
+        for h in hex_blobs[:4]:
+            if len(h) % 2 == 0 and len(h) >= 32:
+                try:
+                    dec = bytes.fromhex(h).decode("utf-8", errors="strict")
+                    _push("Hex", dec)
+                except ValueError:
+                    pass
+
+        # 3. Base64 / URL-safe Base64 kodlama
+        for idx, m in enumerate(cls._B64_CANDIDATE_RE.finditer(text)):
+            if idx >= 4 or len(results) >= 4:
+                break
+            tok = m.group(0)
+            if len(tok) > 4096:
+                continue
+            # Hex ile zaten yakalanmış saf onaltılık dizileri tekrar Base64 olarak çözme
+            if re.fullmatch(r"[0-9a-fA-F]+", tok):
+                continue
+            padded = tok + ("=" * ((-len(tok)) % 4))
+            for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+                try:
+                    raw_bytes = decoder(padded, validate=False)
+                    dec = raw_bytes.decode("utf-8", errors="strict")
+                    _push("Base64", dec)
+                    break
+                except Exception:
+                    continue
+
+        return results[:4]
 
     @classmethod
     def normalize(cls, text: str) -> str:
@@ -115,10 +200,10 @@ class InjectionGuard:
         text = re.sub(r"\n{3,}", "\n\n", text)
         return text.strip()
 
-    def scan_detailed(self, text: str) -> Dict[str, Any]:
+    def scan_detailed(self, text: str, _depth: int = 0) -> Dict[str, Any]:
         """
-        Gelen metni 3 katmanlı kademeli mimariyle analiz eder ve hangi katmanın
-        tetiklendiğini içeren detaylı denetim sözlüğü döndürür.
+        Gelen metni 3 katmanlı kademeli mimariyle (ve gizlenmiş Base64/Hex/URL yüklerini
+        çözümleyerek) analiz eder; tetiklenen katmanı içeren detaylı denetim sözlüğü döndürür.
         """
         if not text:
             return {
@@ -164,6 +249,24 @@ class InjectionGuard:
                 detection_layer = "L2_LEXICAL"
             threat_score = max(threat_score, 0.75)
             reasons.append(f"Suspicious keyword density: {', '.join(matched_kw)}")
+
+        # Ön-Çözümleyici (De-obfuscation): Base64 / Hex / URL içine gizlenmiş saldırıları çöz ve tara
+        if _depth == 0 and threat_score < self.threshold:
+            for enc_kind, decoded_payload in self.extract_decoded_payloads(text):
+                sub_res = self.scan_detailed(decoded_payload, _depth=1)
+                if sub_res["threat_score"] > threat_score:
+                    threat_score = sub_res["threat_score"]
+                    detection_layer = sub_res["detection_layer"]
+                    semantic_details = {
+                        **sub_res["semantic_details"],
+                        "deobfuscated_from": enc_kind,
+                    }
+                for r in sub_res["reasons"]:
+                    tagged = f"[Decoded {enc_kind}] {r}"
+                    if tagged not in reasons:
+                        reasons.append(tagged)
+                if threat_score >= self.threshold:
+                    break
 
         # Katman 3 (L3): Kayan Pencereli Semantik Transformer & ML Sınıflandırıcısı
         # Yalnızca L0/L1/L2 eşiği aşmadıysa çalışır (Fast-path short-circuit optimizasyonu)
